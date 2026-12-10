@@ -113,6 +113,52 @@ a:hover{text-decoration:underline}
 .usrc{font-size:10px;color:var(--sub);border:1px solid var(--border);border-radius:4px;padding:0 5px;white-space:nowrap}
 .unotes{font-size:12px;color:var(--sub);line-height:1.75;margin-top:10px}
 .unotes b{color:var(--text);font-weight:600}
+/* ---- 本地工作区：会话 / 任务 ---- */
+.chat{height:520px;grid-template-columns:200px minmax(0,1fr) 220px}
+.chat .pane{display:flex;flex-direction:column;overflow:hidden}
+.chat .pane>h3{flex:0 0 auto}
+.sesslist{flex:1 1 auto;min-height:0;overflow:auto;margin:-4px 0 8px}
+.sess{display:flex;align-items:center;gap:6px;padding:7px 8px;border-radius:7px;cursor:pointer;margin-bottom:2px;font-size:13px}
+.sess:hover{background:var(--muted)}
+.sess.active{background:var(--accent-soft);color:var(--accent);font-weight:500}
+.sesstitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sessacts{display:flex;gap:2px;opacity:0}
+.sess:hover .sessacts,.sess.active .sessacts{opacity:1}
+.mini{border:1px solid var(--border);background:var(--surface);border-radius:5px;padding:1px 6px;font-size:11px;cursor:pointer;color:var(--sub);line-height:1.5;white-space:nowrap}
+.mini:hover{background:var(--muted);color:var(--text)}
+.sess-edit{width:100%;padding:3px 6px;font-size:12px}
+.pill{cursor:pointer}
+.pill:hover{background:var(--accent-soft);color:var(--accent)}
+.msg .who{display:flex;align-items:center;gap:8px}
+.msg .who .mini{margin-left:auto}
+.msg.own .bubble{background:var(--accent-soft)}
+.msg.sys .bubble{color:var(--sub);font-size:12px}
+.composer textarea{resize:none;min-height:38px;max-height:92px;line-height:1.5}
+#capList{flex:1 1 auto;min-height:0;overflow:auto}
+.cap{display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:4px 0;border-bottom:1px solid var(--border);cursor:pointer}
+.cap:last-child{border-bottom:0}
+#capList+.note{flex:0 0 auto;margin-top:8px;padding-top:8px;border-top:1px solid var(--border)}
+.cap>div{display:flex;align-items:center;gap:6px;min-width:0}
+.cap>div:last-child{justify-content:space-between}
+.capname{font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.capright{white-space:nowrap}
+.switch{font-size:10px;color:var(--sub);border:1px solid var(--border);border-radius:10px;padding:1px 7px}
+.switch.on{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.ticket{cursor:grab}
+.ticket.dragging{opacity:.4}
+.col.dragover{outline:2px dashed var(--accent)}
+.tkrow{display:flex;align-items:flex-start;gap:6px}
+.tktext{flex:1;word-break:break-word}
+.tkmeta{display:flex;align-items:center;gap:6px;margin:4px 0 2px;flex-wrap:wrap}
+.tktime{font-size:10px}
+.tknote{font-size:11px;color:var(--sub)}
+.tkact{display:flex;gap:6px;margin-top:8px}
+.tag.hi{color:var(--warn);border-color:var(--warn)}
+.emptycol{font-size:11px;text-align:center;padding:16px 4px}
+.bform{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center}
+.bform #newTicket{flex:1 1 240px;width:auto;min-width:180px}
+.bform select{width:auto;min-width:104px;flex:0 0 auto}
+.wshint{font-size:12px;color:var(--sub);margin-top:10px;min-height:18px}
 @media(max-width:1000px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3,.g2,.board,.chat,.upanel{grid-template-columns:repeat(2,minmax(0,1fr))}.chat .pane:last-child{grid-column:span 2}.upanel{grid-template-columns:1fr}.umodel .un{flex-basis:110px;width:110px}}
 </style>
 </head>
@@ -410,6 +456,347 @@ a:hover{text-decoration:underline}
     return node;
   }
 
+  /* ================================================================
+     本地工作区：会话（chat） + 任务看板（board）
+     内容存 localStorage(wb-workspace-v1)；config.js 只提供首次打开的种子。
+     ================================================================ */
+  var WS_KEY = 'wb-workspace-v1';
+  var WS = (function(){
+    try{ var o = JSON.parse(localStorage.getItem(WS_KEY) || 'null');
+         return (o && o.v === 1) ? o : null; }catch(e){ return null; }
+  })();
+  function wsSave(){ try{ localStorage.setItem(WS_KEY, JSON.stringify(WS)); }catch(e){} }
+  function wsNow(){
+    try{ return new Date().toLocaleString('zh-CN',
+      {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}); }
+    catch(e){ return ''; }
+  }
+  function wsId(){ return 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
+  function wsStore(){ if(!WS) WS = {v:1, chat:null, board:null}; return WS; }
+  function seedBoard(cfg){
+    var ids = ['todo','doing','review'];
+    return { cols: (cfg.cols || []).map(function(c, i){
+      return { id: ids[i] || ('c'+i), title: c.title,
+        tickets: (c.tickets || []).map(function(t){
+          return { id: wsId(), text: t.text, note: t.small || '',
+                   owner: t.owner || '未定', priority: t.priority || '中', time: '初始' };
+        }) };
+    }) };
+  }
+  function wsEnsureChat(cfg){
+    var S = wsStore();
+    if(S.chat) return;
+    var sessions = (cfg.sessions || []).map(function(s, i){
+      return { id: 's' + (i+1), title: s.text, sub: !!s.sub,
+        messages: (i === 0 ? (cfg.messages || []).map(function(m){
+          return { id: wsId(), who: m.who, text: m.text, time: '初始', own: false, sys: true };
+        }) : []) };
+    });
+    if(!sessions.length) sessions = [{id:'s1', title:'新会话', sub:false, messages:[]}];
+    S.chat = { active: sessions[0].id, sessions: sessions,
+      caps: (cfg.capabilities || []).map(function(c){
+        return { name:c.name, kind:c.kind || '插件', state:c.state || '', on: !!c.on };
+      }) };
+    wsSave();
+  }
+  function wsEnsureBoard(cfg){ var S = wsStore(); if(S.board) return; S.board = seedBoard(cfg); wsSave(); }
+  function wsSession(id){
+    if(!WS || !WS.chat) return null;
+    var ss = WS.chat.sessions, i;
+    for(i=0;i<ss.length;i++) if(ss[i].id === id) return ss[i];
+    if(ss.length){ WS.chat.active = ss[0].id; return ss[0]; }
+    return null;
+  }
+  function wsFindMsg(id){
+    if(!WS || !WS.chat) return null;
+    var ss = WS.chat.sessions, i, j;
+    for(i=0;i<ss.length;i++) for(j=0;j<ss[i].messages.length;j++)
+      if(ss[i].messages[j].id === id) return { s:ss[i], m:ss[i].messages[j] };
+    return null;
+  }
+  function wsFindTicket(id){
+    if(!WS || !WS.board) return null;
+    var cs = WS.board.cols, i, j;
+    for(i=0;i<cs.length;i++) for(j=0;j<cs[i].tickets.length;j++)
+      if(cs[i].tickets[j].id === id) return { col:cs[i], ci:i, t:cs[i].tickets[j], i:j };
+    return null;
+  }
+  function wsHint(text, scope){
+    var sel = scope === 'board' ? '#boardHint' : scope === 'chat' ? '#chatHint' : '.wshint';
+    document.querySelectorAll(sel).forEach(function(n){ n.textContent = text; });
+  }
+  function wsSyncMetrics(){
+    if(!WS || !WS.board) return;
+    var cs = WS.board.cols;
+    function set(id, v){ var n = document.getElementById(id); if(n) n.textContent = v; }
+    set('b-todo',   cs[0] ? cs[0].tickets.length : 0);
+    set('b-doing',  cs[1] ? cs[1].tickets.length : 0);
+    set('b-review', cs[2] ? cs[2].tickets.length : 0);
+    var L = window.WB_LIVE || {};
+    set('b-agents', (L.agents && L.agents.length) ? L.agents.length : '—');
+  }
+  function paintWorkspace(){
+    document.querySelectorAll('.chatblock').forEach(function(n){ if(n._paint) n._paint(); });
+    document.querySelectorAll('.boardblock').forEach(function(n){ if(n._paint) n._paint(); });
+    wsSyncMetrics();
+  }
+
+  /* ---- 会话工作台：会话列表 + 对话区 + 插件/专家 ---- */
+  function paintChat(node){
+    var s = wsSession(WS.chat.active);
+    var list = node.querySelector('#sessList'); list.textContent = '';
+    WS.chat.sessions.forEach(function(x){
+      var d = el('div', 'sess' + (x.id === WS.chat.active ? ' active' : '')); d.dataset.id = x.id;
+      var title = el('span', 'sesstitle', x.title);
+      title.dataset.act = 'sess'; title.dataset.id = x.id;
+      d.appendChild(title);
+      var acts = el('span', 'sessacts');
+      var ed = el('button', 'mini', '✎'); ed.dataset.act = 'sess-rename'; ed.dataset.id = x.id; ed.title = '重命名会话';
+      var dl = el('button', 'mini', '×'); dl.dataset.act = 'sess-del'; dl.dataset.id = x.id; dl.title = '删除会话';
+      acts.appendChild(ed); acts.appendChild(dl); d.appendChild(acts);
+      list.appendChild(d);
+    });
+    var body = node.querySelector('#chatBody'); body.textContent = '';
+    if(!s || !s.messages.length){
+      body.appendChild(el('p', 'note', '这个会话还没有消息。在下方输入框试发一条，内容只保存在本机。'));
+    } else {
+      s.messages.forEach(function(m){
+        var d = el('div', 'msg' + (m.own ? ' own' : '') + (m.sys ? ' sys' : ''));
+        var who = el('div', 'who');
+        who.appendChild(document.createTextNode(m.who + ' · ' + (m.time || '')));
+        if(m.own){
+          var btn = el('button', 'mini', '派工到看板'); btn.dataset.act = 'dispatch'; btn.dataset.id = m.id;
+          who.appendChild(btn);
+        }
+        d.appendChild(who);
+        d.appendChild(el('div', 'bubble', m.text));
+        body.appendChild(d);
+      });
+    }
+    body.scrollTop = body.scrollHeight;
+    var caps = node.querySelector('#capList'); caps.textContent = '';
+    WS.chat.caps.forEach(function(c){
+      var d = el('div', 'cap'); d.dataset.act = 'cap'; d.dataset.name = c.name;
+      var l = el('div');
+      l.appendChild(el('span', 'capname', c.name));
+      l.appendChild(el('span', 'tag', c.kind));
+      d.appendChild(l);
+      var r = el('div', 'capright');
+      r.appendChild(el('span', 'tag', c.state));
+      r.appendChild(el('span', 'switch' + (c.on ? ' on' : ''), c.on ? '已加入' : '未加入'));
+      d.appendChild(r); caps.appendChild(d);
+    });
+  }
+  function renderChatBlock(b){
+    wsEnsureChat(b);
+    var node = el('div', 'chatblock');
+    var wrap = el('div', 'chat');
+    var p1 = el('div', 'pane');
+    var h1 = el('h3', null, '会话');
+    var nb = el('button', 'mini', '+ 新建'); nb.dataset.act = 'sess-new'; nb.style.marginLeft = '8px';
+    h1.appendChild(nb); p1.appendChild(h1);
+    var list = el('div', 'sesslist'); list.id = 'sessList'; p1.appendChild(list);
+    var h2 = el('h3', null, '已装能力'); h2.style.marginTop = '12px'; p1.appendChild(h2);
+    (b.pills || []).forEach(function(p){
+      var pill = el('span', 'pill', p); pill.dataset.act = 'pill'; pill.dataset.name = p;
+      pill.title = '点一下把「' + p + '」带进输入框'; p1.appendChild(pill);
+    });
+    var p2 = el('div', 'pane');
+    p2.appendChild(el('h3', null, '对话 · 本地工作区'));
+    var body = el('div'); body.id = 'chatBody'; body.style.flex = '1'; body.style.overflow = 'auto';
+    p2.appendChild(body);
+    var composer = el('div', 'composer');
+    var ci = el('textarea', 'input'); ci.id = 'chatInput'; ci.rows = 2; ci.style.flex = '1';
+    ci.placeholder = '离线试发消息（Enter 发送，Shift+Enter 换行）；不调用模型';
+    var cs = el('button', 'btn primary', '发送'); cs.dataset.act = 'send';
+    composer.appendChild(ci); composer.appendChild(cs); p2.appendChild(composer);
+    var p3 = el('div', 'pane');
+    p3.appendChild(el('h3', null, '插件 / 专家'));
+    var capList = el('div'); capList.id = 'capList'; p3.appendChild(capList);
+    p3.appendChild(el('p', 'note', b.note || ''));
+    wrap.appendChild(p1); wrap.appendChild(p2); wrap.appendChild(p3);
+    node.appendChild(wrap);
+    var hint = el('p', 'wshint'); hint.id = 'chatHint'; node.appendChild(hint);
+    node._paint = function(){ paintChat(node); };
+    paintChat(node);
+    return node;
+  }
+
+  /* ---- 任务看板：三列 + 新增 + 推进/退回 + 拖拽 ---- */
+  function paintBoard(node){
+    var host = node.querySelector('#boardCols'); host.textContent = '';
+    WS.board.cols.forEach(function(col, ci){
+      var c = el('div', 'col'); c.dataset.col = col.id;
+      c.appendChild(el('h4', null, col.title + ' · ' + col.tickets.length));
+      if(!col.tickets.length) c.appendChild(el('p', 'note emptycol', '拖动卡片到这里，或从下方新增任务。'));
+      col.tickets.forEach(function(t){
+        var d = el('div', 'ticket'); d.dataset.id = t.id; d.draggable = true;
+        var row = el('div', 'tkrow');
+        row.appendChild(el('p', 'tktext', t.text));
+        var x = el('button', 'mini', '×'); x.dataset.act = 'ticket-del'; x.dataset.id = t.id; x.title = '删除任务';
+        row.appendChild(x); d.appendChild(row);
+        var meta = el('div', 'tkmeta');
+        meta.appendChild(el('span', 'tag', t.owner || '未定'));
+        meta.appendChild(el('span', 'tag' + (t.priority === '高' ? ' hi' : ''), 'P·' + (t.priority || '中')));
+        meta.appendChild(el('span', 'sub tktime', t.time || ''));
+        d.appendChild(meta);
+        if(t.note) d.appendChild(el('div', 'tknote', t.note));
+        var act = el('div', 'tkact');
+        if(ci > 0){ var pv = el('button', 'mini', '← 退回'); pv.dataset.act = 'ticket-prev'; pv.dataset.id = t.id; act.appendChild(pv); }
+        if(ci < WS.board.cols.length - 1){ var nx = el('button', 'mini', '推进 →'); nx.dataset.act = 'ticket-next'; nx.dataset.id = t.id; act.appendChild(nx); }
+        d.appendChild(act); c.appendChild(d);
+      });
+      host.appendChild(c);
+    });
+    wsSyncMetrics();
+  }
+  function renderBoardBlock(b){
+    wsEnsureBoard(b);
+    var node = el('div', 'boardblock'); node._cfg = b;
+    var bd = el('div', 'board'); bd.id = 'boardCols'; node.appendChild(bd);
+    if(b.add){
+      var form = el('div', 'row bform');
+      var ni = el('input', 'input'); ni.id = 'newTicket'; ni.placeholder = '新增一条待派工任务…';
+      var own = el('select', 'input'); own.id = 'newOwner';
+      ['未定','我','Agent','WorkBuddy','Codex','Trae'].forEach(function(o){
+        var op = el('option', null, o); op.value = o; own.appendChild(op);
+      });
+      var pri = el('select', 'input'); pri.id = 'newPriority';
+      ['中','高','低'].forEach(function(o){ var op = el('option', null, 'P·' + o); op.value = o; pri.appendChild(op); });
+      var add = el('button', 'btn primary', '加入待派工'); add.dataset.act = 'ticket-add';
+      var reset = el('button', 'btn', '恢复初始'); reset.dataset.act = 'board-reset';
+      reset.title = '恢复成 config.js 里的初始任务（需点两次确认）';
+      form.appendChild(ni); form.appendChild(own); form.appendChild(pri); form.appendChild(add); form.appendChild(reset);
+      node.appendChild(form);
+    }
+    var hint = el('p', 'wshint'); hint.id = 'boardHint'; node.appendChild(hint);
+    node._paint = function(){ paintBoard(node); };
+    paintBoard(node);
+    return node;
+  }
+
+  /* ---- 工作区动作 ---- */
+  function wsSend(){
+    var inp = document.getElementById('chatInput');
+    if(!inp || !WS || !WS.chat) return;
+    var v = inp.value.trim(); if(!v) return;
+    var s = wsSession(WS.chat.active); if(!s) return;
+    var now = wsNow();
+    s.messages.push({id:wsId(), who:'你', text:v, time:now, own:true, sys:false});
+    s.messages.push({id:wsId(), who:'本机工作区',
+      text:'已保存在本机（离线试发，未调用任何模型）。点上方「派工到看板」可把它变成待派工任务。',
+      time:now, own:false, sys:true});
+    inp.value = ''; wsSave(); paintWorkspace();
+    wsHint('已发送并保存到本机 · 未调用模型', 'chat');
+  }
+  function wsDispatch(mid){
+    var f = wsFindMsg(mid);
+    if(!f || !WS.board || !WS.board.cols.length) return;
+    var text = f.m.text.length > 70 ? f.m.text.slice(0,70) + '…' : f.m.text;
+    WS.board.cols[0].tickets.push({ id:wsId(), text:text,
+      note:'来自会话《' + f.s.title + '》', owner:'未定', priority:'中', time:wsNow() });
+    wsSave(); paintWorkspace();
+    wsHint('已派工到「待派工」列 · 去任务看板推进');
+  }
+  function wsAddTicket(){
+    var inp = document.getElementById('newTicket');
+    if(!inp || !WS || !WS.board || !WS.board.cols.length) return;
+    var v = inp.value.trim(); if(!v) return;
+    var own = document.getElementById('newOwner'), pri = document.getElementById('newPriority');
+    WS.board.cols[0].tickets.push({ id:wsId(), text:v, note:'手动新增',
+      owner: own ? own.value : '未定', priority: pri ? pri.value : '中', time: wsNow() });
+    inp.value = ''; wsSave(); paintWorkspace();
+    wsHint('已新增任务到「待派工」', 'board');
+  }
+  function wsStepTicket(id, delta){
+    var f = wsFindTicket(id); if(!f) return;
+    var ni = f.ci + delta;
+    if(ni < 0 || ni >= WS.board.cols.length) return;
+    f.col.tickets.splice(f.i, 1);
+    WS.board.cols[ni].tickets.push(f.t);
+    wsSave(); paintWorkspace();
+    wsHint('任务已移动到「' + WS.board.cols[ni].title + '」', 'board');
+  }
+  var wsResetArmed = false;
+  function wsResetBoard(){
+    var btn = document.querySelector('[data-act="board-reset"]');
+    if(!wsResetArmed){
+      wsResetArmed = true;
+      if(btn) btn.textContent = '再点一次确认';
+      setTimeout(function(){
+        wsResetArmed = false;
+        var b2 = document.querySelector('[data-act="board-reset"]');
+        if(b2) b2.textContent = '恢复初始';
+      }, 4000);
+      wsHint('恢复初始会覆盖当前任务，4 秒内再点一次确认', 'board');
+      return;
+    }
+    wsResetArmed = false;
+    var host = document.querySelector('.boardblock');
+    WS.board = seedBoard(host && host._cfg ? host._cfg : {cols:[]});
+    wsSave(); paintWorkspace();
+    if(btn) btn.textContent = '恢复初始';
+    wsHint('已恢复 config.js 里的初始任务', 'board');
+  }
+  function wsRename(id){
+    var chatNode = document.querySelector('.chatblock');
+    var title = chatNode && chatNode.querySelector('.sess[data-id="' + id + '"] .sesstitle');
+    var s = wsSession(id);
+    if(!title || !s || !title.parentNode) return;
+    var inp = el('input', 'input sess-edit'); inp.value = s.title;
+    title.parentNode.replaceChild(inp, title);
+    inp.focus(); inp.select();
+    var done = false;
+    var finish = function(ok){
+      if(done) return; done = true;
+      if(ok && inp.value.trim()) s.title = inp.value.trim();
+      wsSave(); paintWorkspace();
+    };
+    inp.addEventListener('keydown', function(e){
+      if(e.key === 'Enter'){ e.preventDefault(); finish(true); }
+      else if(e.key === 'Escape'){ e.preventDefault(); finish(false); }
+    });
+    inp.addEventListener('blur', function(){ finish(true); });
+  }
+  function wsAction(act, ds){
+    if(!WS) return;
+    if(act === 'sess'){ WS.chat.active = ds.id; wsSave(); paintWorkspace(); return; }
+    if(act === 'sess-new'){
+      var id = wsId();
+      WS.chat.sessions.unshift({id:id, title:'新会话 ' + (WS.chat.sessions.length + 1), sub:false, messages:[]});
+      WS.chat.active = id; wsSave(); paintWorkspace();
+      var ci2 = document.getElementById('chatInput'); if(ci2) ci2.focus();
+      return;
+    }
+    if(act === 'sess-del'){
+      if(WS.chat.sessions.length <= 1){ wsHint('至少保留一个会话', 'chat'); return; }
+      WS.chat.sessions = WS.chat.sessions.filter(function(s){ return s.id !== ds.id; });
+      if(WS.chat.active === ds.id) WS.chat.active = WS.chat.sessions[0].id;
+      wsSave(); paintWorkspace(); wsHint('已删除会话', 'chat'); return;
+    }
+    if(act === 'sess-rename'){ wsRename(ds.id); return; }
+    if(act === 'cap'){
+      WS.chat.caps.forEach(function(c){ if(c.name === ds.name) c.on = !c.on; });
+      wsSave(); paintWorkspace(); return;
+    }
+    if(act === 'pill'){
+      var inp2 = document.getElementById('chatInput');
+      if(inp2){ inp2.value = (inp2.value ? inp2.value + ' ' : '') + '[' + ds.name + '] '; inp2.focus(); }
+      return;
+    }
+    if(act === 'send'){ wsSend(); return; }
+    if(act === 'dispatch'){ wsDispatch(ds.id); return; }
+    if(act === 'ticket-add'){ wsAddTicket(); return; }
+    if(act === 'ticket-del'){
+      var f = wsFindTicket(ds.id); if(!f) return;
+      f.col.tickets.splice(f.i, 1); wsSave(); paintWorkspace();
+      wsHint('已删除任务', 'board'); return;
+    }
+    if(act === 'ticket-prev'){ wsStepTicket(ds.id, -1); return; }
+    if(act === 'ticket-next'){ wsStepTicket(ds.id, 1); return; }
+    if(act === 'board-reset'){ wsResetBoard(); return; }
+  }
+
   function renderBlock(b){
     var node;
     if(b.kind === 'metrics'){
@@ -424,51 +811,9 @@ a:hover{text-decoration:underline}
       node = el('div', 'grid g' + b.cols);
       b.cards.forEach(function(cd){ node.appendChild(cardNode(cd)); });
     } else if(b.kind === 'chat'){
-      node = el('div', 'chat');
-      var p1 = el('div', 'pane');
-      p1.appendChild(el('h3', null, '会话'));
-      b.sessions.forEach(function(s){ p1.appendChild(el('p', 'line' + (s.sub ? ' sub' : ''), s.text)); });
-      var h2 = el('h3', null, '已装能力'); h2.style.marginTop = '18px'; p1.appendChild(h2);
-      b.pills.forEach(function(p){ p1.appendChild(el('span', 'pill', p)); });
-      var p2 = el('div', 'pane'); p2.style.display = 'flex'; p2.style.flexDirection = 'column';
-      var body = el('div'); body.id = 'chatBody'; body.style.flex = '1'; body.style.overflow = 'auto';
-      b.messages.forEach(function(m){
-        var d = el('div', 'msg');
-        d.appendChild(el('div', 'who', m.who));
-        d.appendChild(el('div', 'bubble', m.text));
-        body.appendChild(d);
-      });
-      var composer = el('div', 'composer');
-      var ci = el('input', 'input'); ci.id = 'chatInput'; ci.placeholder = '说点什么，本地演示';
-      var cs = el('button', 'btn primary', '发送'); cs.id = 'chatSend';
-      composer.appendChild(ci); composer.appendChild(cs);
-      p2.appendChild(body); p2.appendChild(composer);
-      var p3 = el('div', 'pane');
-      p3.appendChild(el('h3', null, '插件 / 专家'));
-      appendKV(p3, b.plugins);
-      p3.appendChild(el('p', 'note', b.note || ''));
-      node.appendChild(p1); node.appendChild(p2); node.appendChild(p3);
+      node = renderChatBlock(b);
     } else if(b.kind === 'board'){
-      node = el('div');
-      var bd = el('div', 'board');
-      b.cols.forEach(function(col){
-        var c = el('div', 'col');
-        c.appendChild(el('h4', null, col.title + ' · ' + col.tickets.length));
-        col.tickets.forEach(function(t){
-          var d = el('div', 'ticket');
-          d.appendChild(el('p', null, t.text));
-          d.appendChild(el('small', null, t.small));
-          c.appendChild(d);
-        });
-        bd.appendChild(c);
-      });
-      node.appendChild(bd);
-      if(b.add){
-        var row = el('div', 'row'); row.style.marginTop = '14px';
-        var ni = el('input', 'input'); ni.id = 'newTicket'; ni.placeholder = '新增一条待派工任务';
-        var nb = el('button', 'btn', '加入待派工'); nb.id = 'addTicket';
-        row.appendChild(ni); row.appendChild(nb); node.appendChild(row);
-      }
+      node = renderBoardBlock(b);
     } else if(b.kind === 'agents'){
       node = renderAgentsBlock(b);
     } else if(b.kind === 'usage'){
@@ -636,6 +981,8 @@ a:hover{text-decoration:underline}
       document.querySelectorAll('.usageblock').forEach(function(n){
         if(n._paint) n._paint(window.WB_LIVE.usage);
       });
+      /* 「活跃 Agent」取真实接入数，实时刷新后同步看板顶部指标 */
+      wsSyncMetrics();
       var h2 = document.getElementById('liveHint');
       if(h2) h2.textContent = res[2].balance_live
         ? '已刷新 · 三个 Agent 与 WorkBuddy 实时余额'
@@ -654,6 +1001,8 @@ a:hover{text-decoration:underline}
     var t = e.target;
     var nav = t.closest && t.closest('.nav');
     if(nav){ show(nav.dataset.view); return; }
+    var act = t.closest && t.closest('[data-act]');
+    if(act){ wsAction(act.dataset.act, act.dataset); return; }
     if(t.id === 'liveRefresh'){ refreshLive(); return; }
     var segBtn = t.closest && t.closest('.usegbtn');
     if(segBtn){
@@ -696,26 +1045,7 @@ a:hover{text-decoration:underline}
       document.getElementById('logNote').textContent = C.snapshot.note;
       return;
     }
-    if(t.id === 'chatSend'){
-      var inp = document.getElementById('chatInput'); var v = inp.value.trim(); if(!v) return;
-      var body = document.getElementById('chatBody');
-      var d = el('div', 'msg'); d.appendChild(el('div', 'who', '你')); d.appendChild(el('div', 'bubble', v));
-      var r = el('div', 'msg'); r.appendChild(el('div', 'who', '工作台 Demo'));
-      r.appendChild(el('div', 'bubble', '这是本地演示界面，尚未接入模型。形态确认后我再接真实能力。'));
-      body.appendChild(d); body.appendChild(r); inp.value = ''; body.scrollTop = body.scrollHeight;
-      return;
-    }
-    if(t.id === 'addTicket'){
-      var ni = document.getElementById('newTicket'); var v2 = ni.value.trim(); if(!v2) return;
-      var col = document.querySelector('#view-board .col');
-      var tk = el('div', 'ticket'); tk.appendChild(el('p', null, v2));
-      tk.appendChild(el('small', null, '手动新增 · 待派工'));
-      col.appendChild(tk); ni.value = '';
-      var n = col.querySelectorAll('.ticket').length;
-      col.querySelector('h4').textContent = '待派工 · ' + n;
-      var todo = document.getElementById('b-todo'); if(todo) todo.textContent = n;
-      return;
-    }
+    /* 会话 / 看板动作统一由上面的 [data-act] 委托处理 */
   });
 
   document.addEventListener('change', function(e){
@@ -750,6 +1080,54 @@ a:hover{text-decoration:underline}
 
   document.addEventListener('input', function(e){
     if(e.target.id === 'focusInput'){ try{ localStorage.setItem('wb-focus', e.target.value); }catch(err){} }
+  });
+
+  /* ---- 键盘：Enter 发送消息 / 新增任务；Shift+Enter 换行 ---- */
+  document.addEventListener('keydown', function(e){
+    var id = e.target && e.target.id;
+    if(id === 'chatInput' && e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); wsSend(); }
+    if(id === 'newTicket' && e.key === 'Enter'){ e.preventDefault(); wsAddTicket(); }
+  });
+
+  /* ---- 看板拖拽：卡片可拖到任意一列 ---- */
+  document.addEventListener('dragstart', function(e){
+    var tk = e.target.closest && e.target.closest('.ticket');
+    if(!tk) return;
+    try{ e.dataTransfer.setData('text/plain', tk.dataset.id); e.dataTransfer.effectAllowed = 'move'; }catch(err){}
+    tk.classList.add('dragging');
+  });
+  document.addEventListener('dragend', function(e){
+    var tk = e.target.closest && e.target.closest('.ticket');
+    if(tk) tk.classList.remove('dragging');
+    document.querySelectorAll('.col.dragover').forEach(function(c){ c.classList.remove('dragover'); });
+  });
+  document.addEventListener('dragover', function(e){
+    var col = e.target.closest && e.target.closest('.col');
+    if(!col) return;
+    e.preventDefault();
+    try{ e.dataTransfer.dropEffect = 'move'; }catch(err){}
+    col.classList.add('dragover');
+  });
+  document.addEventListener('dragleave', function(e){
+    var col = e.target.closest && e.target.closest('.col');
+    if(col && !col.contains(e.relatedTarget)) col.classList.remove('dragover');
+  });
+  document.addEventListener('drop', function(e){
+    var col = e.target.closest && e.target.closest('.col');
+    if(!col) return;
+    e.preventDefault();
+    col.classList.remove('dragover');
+    var id = '';
+    try{ id = e.dataTransfer.getData('text/plain'); }catch(err){}
+    var f = id && wsFindTicket(id);
+    if(!f || f.col.id === col.dataset.col) return;
+    var target = null;
+    WS.board.cols.forEach(function(c){ if(c.id === col.dataset.col) target = c; });
+    if(!target) return;
+    f.col.tickets.splice(f.i, 1);
+    target.tickets.push(f.t);
+    wsSave(); paintWorkspace();
+    wsHint('任务已拖到「' + target.title + '」', 'board');
   });
 
   var first = C.views[0] && C.views[0].id;

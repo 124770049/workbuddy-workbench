@@ -8,7 +8,7 @@ dist/
 *.app/
 Workbench.installed-prev-*/
 Workbench-chromium.app.bak/
-preview-dashboard.png
+preview-*.png
 
 # Python / 编辑器
 __pycache__/

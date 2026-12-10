@@ -11,8 +11,12 @@
  *                         顶部真实汇总指标 + 每个 Agent 一张额度卡片
  *   usage    跨 Agent 用量/模型分布 { title } —— 由 window.WB_LIVE.usage 驱动，
  *                         近 7/30 天用量柱状图 + 全量历史模型分布 + 来源口径
- *   chat     三栏会话   { sessions, pills, messages, plugins, note }
- *   board    三列看板   { cols:[{title,tickets}], add:true }
+ *   chat     本地会话工作台 { sessions, pills, messages, capabilities, note }
+ *                 会话可切换 / 新建 / 重命名 / 删除；输入框可离线试发消息；
+ *                 自己发的消息可一键「派工」到任务看板；全部存 localStorage
+ *   board    本地任务看板 { cols:[{title,tickets}], add:true }
+ *                 待派工 / 进行中 / 待验收三列，可新增、推进 / 退回、拖拽、删除；
+ *                 列计数与顶部 metrics 联动，数据存 localStorage
  *   footnote 页脚说明   { text }
  *
  * 数据文件：
@@ -27,42 +31,47 @@
  *   task : {key, text}   （key 用于 localStorage 记住勾选）
  *   bar  : {label, h}    （h 为百分比数值）
  *   link : {text, url}
+ *
+ * 本地工作区说明：
+ *   chat / board 的 sessions、messages、tickets 只是「首次打开时的初始种子」，
+ *   之后以本机 localStorage（key: wb-workspace-v1）为准；改配置里的种子
+ *   不会影响已有数据，可用看板下方「恢复初始」重置。
  * ------------------------------------------------------------
  */
 window.WB_CONFIG = {
   brand: {
     title: 'WorkBuddy 工作台',
     subtitle: '本地 · 仅自己使用',
-    footer: '离线可用 · 数据不出本机'
+    footer: '本地工作区 · 数据不出本机'
   },
 
   /* 左侧菜单：分组 + 条目；id 必须与 views 里的 id 一一对应 */
   navGroups: [
     {
-      label: '本机',
+      label: '本机 · 真实数据',
       items: [
         { id: 'signin', label: '签到控制台', title: '签到自动化控制台',
-          desc: '真实数据来自本机日志与定时任务，可导入日志刷新' }
+          desc: '签到日志、定时任务与成长中心待办；可导入 /tmp/workbuddy-auto-signin.out 刷新' },
+        { id: 'metrics', label: 'AI 仪表盘', title: 'AI 仪表盘 · 多 Agent 额度与模型用量',
+          desc: 'WorkBuddy / Codex / Trae 真实额度，以及跨所有模型的近 7/30 天用量与全量模型分布' }
       ]
     },
     {
-      label: '风格 Demo',
+      label: '本地工作区',
       items: [
         { id: 'harness', label: 'AI 工作台', title: 'AI 工作台 / Harness',
-          desc: '会话 + 插件 + 专家，对应 DeepSeek dsh、WorkBuddy 这类形态' },
+          desc: '可切换 / 新建会话，输入框离线试发消息，消息可一键派工到看板；右侧是插件与专家' },
         { id: 'board', label: 'Agent 任务看板', title: '人与 Agent 任务看板',
-          desc: '任务派工、进行中、待验收，Paca / Plane 风格' },
-        { id: 'metrics', label: 'AI 仪表盘', title: 'AI 仪表盘 · 多 Agent 额度与模型用量',
-          desc: 'WorkBuddy / Codex / Trae 真实额度，以及跨所有模型的近 7 天用量与模型分布' },
+          desc: '待派工 / 进行中 / 待验收三列，可新增、推进、拖拽、删除任务' },
         { id: 'start', label: '个人起始页', title: '个人起始页',
-          desc: '焦点、待办、日程与快捷入口，Momentum / Dashy 风格' }
+          desc: '焦点、待办、日程与快捷入口；焦点与勾选状态保存在本机' }
       ]
     },
     {
       label: '其他',
       items: [
         { id: 'about', label: '关于与复刻', title: '关于与复刻',
-          desc: '桌面端形态、数据说明，以及复刻某个产品需要什么' }
+          desc: '桌面端形态、真实数据来源、本地交互与隐私说明' }
       ]
     }
   ],
@@ -110,34 +119,36 @@ window.WB_CONFIG = {
           { title: '最近一次执行', custom: 'log',
             note: '选择 /tmp/workbuddy-auto-signin.out 可导入真实日志，自动读最后一行 JSON 更新上方指标。' }
         ]},
-        { kind: 'footnote', text: '本页数据为 2026-12-10 09:45 的真实快照；其余模块均为示例数据。' }
+        { kind: 'footnote', text: '本页为 2026-12-10 09:45 的真实快照，可用「导入日志」刷新；AI 仪表盘读本机 8090 实时数据。其余页面是本地工作区，内容只存这台机器。' }
       ]
     },
 
     {
       id: 'harness',
       blocks: [
-        { kind: 'footnote', text: '示例数据 · AI Agent 工作台 / Harness 形态：左侧会话、中间对话、右侧插件与专家' },
+        { kind: 'footnote', text: '本地工作区 · 会话、消息与能力标记只保存在本机浏览器；输入框可离线试发，不调用任何模型；自己发的消息可一键派工到任务看板。' },
         { kind: 'chat',
           sessions: [
             { text: '整理本周签到日志' },
-            { text: 'GitHub 仓库体检' },
-            { text: '工作台形态选型', sub: true },
+            { text: '工作台代码上传与打包' },
+            { text: 'AI 仪表盘口径核对', sub: true },
             { text: '周报草稿', sub: true }
           ],
-          pills: ['GitHub', '资料库', 'Agent Mail', '表格', '文档'],
+          pills: ['GitHub', '资料库', 'Agent Mail', '表格', '文档', 'codex-eink'],
           messages: [
-            { who: '你',       text: '帮我把这几个工作台风格的差异整理一下' },
-            { who: 'AI 工作台', text: '大致分四类：Harness 重在运行框架与插件；任务看板重在人机派工与验收；仪表盘重在用量和成本；起始页重在打开浏览器第一眼。这页是本地演示，暂未接模型。' }
+            { who: '本机工作区', text: '本地工作区已就绪：左侧可切换或新建会话，下方输入框可离线试发消息（不会调用模型）。自己发的消息点「派工」即可送到任务看板。' }
           ],
-          plugins: [
-            { k: 'GitHub',   v: '已连',   badge: 'ok' },
-            { k: '资料库',   v: '可用',   badge: 'ok' },
-            { k: '金融分析', v: '未启用', tag: true },
-            { k: '法律合规', v: '未启用', tag: true },
-            { k: '内容写作', v: '未启用', tag: true }
+          capabilities: [
+            { name: 'GitHub',         kind: '连接器',   state: '已连接',   on: true },
+            { name: '资料库',         kind: '连接器',   state: '可用',     on: true },
+            { name: 'Agent Mail',     kind: '连接器',   state: '可用',     on: true },
+            { name: 'codex-eink',     kind: '本机服务', state: ':8090',    on: true },
+            { name: '金融分析',       kind: '专家',     state: '内置',     on: false },
+            { name: '法律合规',       kind: '专家',     state: '内置',     on: false },
+            { name: '内容写作',       kind: '专家',     state: '内置',     on: false },
+            { name: '媒体工作助理',   kind: '专家',     state: '内置',     on: false }
           ],
-          note: '真实接线需要后端或本地服务，demo 只做界面。'
+          note: '点击切换本机标记，不改变连接器配置。'
         }
       ]
     },
@@ -145,26 +156,26 @@ window.WB_CONFIG = {
     {
       id: 'board',
       blocks: [
-        { kind: 'footnote', text: '示例数据 · 人与 Agent 共用的任务看板（Paca / Plane 风格）' },
+        { kind: 'footnote', text: '本地工作区 · 待派工 / 进行中 / 待验收；新增、推进、拖拽与删除都保存在本机浏览器；「活跃 Agent」取 AI 仪表盘的真实接入数。' },
         { kind: 'metrics', cols: 4, items: [
-          { id: 'b-todo', label: '待派工',    value: '3' },
-          { label: '进行中',   value: '2' },
-          { label: '待验收',   value: '2' },
-          { label: '活跃 Agent', value: '3' }
+          { id: 'b-todo',   label: '待派工',    value: '—' },
+          { id: 'b-doing',  label: '进行中',    value: '—' },
+          { id: 'b-review', label: '待验收',    value: '—' },
+          { id: 'b-agents', label: '活跃 Agent', value: '—' }
         ]},
         { kind: 'board', add: true, cols: [
           { title: '待派工', tickets: [
-            { text: '整理签到脚本的错误码表',       small: '指派：未定 · 优先级 中' },
-            { text: '梳理 GitHub 两个仓库近 30 天提交', small: '指派：未定 · 优先级 低' },
-            { text: '写一份工作台选型结论',         small: '指派：未定 · 优先级 高' }
+            { text: '整理签到脚本的错误码表',        owner: '未定',      priority: '中', small: '来自：签到控制台' },
+            { text: '梳理 GitHub 两个仓库近 30 天提交', owner: '未定',    priority: '低', small: '来自：GitHub 连接器' },
+            { text: '写一份工作台选型结论',          owner: '我',        priority: '高', small: '来自：起始页待办' }
           ]},
           { title: '进行中', tickets: [
-            { text: '修复深信服 CA 导致的证书校验失败', small: 'Agent · 已导出 ca-bundle.pem' },
-            { text: '配置每周自动更新检查',             small: 'Agent · 每周一 09:00' }
+            { text: '修复深信服 CA 导致的证书校验失败', owner: 'Agent',   priority: '高', small: '已导出 ca-bundle.pem' },
+            { text: '配置每周自动更新检查',             owner: 'Agent',   priority: '中', small: '每周一 09:00' }
           ]},
           { title: '待验收', tickets: [
-            { text: 'launchd 定时任务上线',   small: '验收人：我 · 退出码 0' },
-            { text: '首次成长中心领奖 +300', small: '验收人：我 · 已确认' }
+            { text: 'launchd 定时任务上线',   owner: '我', priority: '高', small: '验收人：我 · 退出码 0' },
+            { text: '首次成长中心领奖 +300', owner: '我', priority: '低', small: '验收人：我 · 已确认' }
           ]}
         ]}
       ]
@@ -206,7 +217,7 @@ window.WB_CONFIG = {
     {
       id: 'start',
       blocks: [
-        { kind: 'footnote', text: '示例数据 · 个人起始页（Momentum / Dashy 风格）' },
+        { kind: 'footnote', text: '本地起始页 · 焦点与勾选状态保存在本机浏览器；日程为本机定时任务时间。' },
         { kind: 'cards', cols: 1, cards: [
           { title: '今日焦点', custom: 'focus' }
         ]},
@@ -238,20 +249,21 @@ window.WB_CONFIG = {
             { k: '页面结构', v: 'config.js 配置驱动' },
             { k: '网络',     v: '不需要，离线可用', badge: 'ok' },
             { k: '账号 / 登录', v: '无，仅自己使用' },
-            { k: '数据落点', v: '本机浏览器 localStorage' }
+            { k: '工作区数据', v: '本机 localStorage' },
+            { k: '真实数据', v: '签到日志 + 8090 + 会话记录', badge: 'ok' }
           ], note: '双击 Workbench.app 即可打开无地址栏窗口；也可用浏览器直接打开 index.html。' },
           { title: '桌面壳与下一步', lines: [
             '当前 .app 由 Pake（Tauri）打包，使用系统 WebView，无地址栏、离线可用。',
             { t: '内容来自 config.js；要自动读取本地日志、加菜单栏 / 托盘、开机自启，需要自定义 Tauri 工程。', cls: 'sub' },
             { t: '改完 config.js 后需重新打包，改动才会进入 .app。', cls: 'sub' },
-            { t: '当前为 demo 阶段', badge: 'warn' }
+            { t: 'AI 工作台与任务看板已可本地交互，数据不出本机', badge: 'ok' }
           ] }
         ]},
         { kind: 'cards', cols: 1, cards: [
           { title: '关于「复刻网上那个工作台」', lines: [
-            '这一版做了四种常见风格的 demo：AI 工作台 / Harness、人与 Agent 任务看板、AI 仪表盘、个人起始页，加上本机的签到控制台。',
+            '这一版把几种常见形态做成了可用的本地工作区：签到控制台与 AI 仪表盘读本机真实数据；AI 工作台、任务看板、个人起始页可离线交互，内容只存本机浏览器。',
             { t: '如果你指的是某个具体产品，把名字、链接或截图发我，我按它的布局、配色和交互单独做一版；也可以把某一版深化成最终形态。', cls: 'sub' },
-            { t: '界面里除「签到控制台」外都是示例数据，方便先看结构，不涉及任何真实账号数据。', cls: 'sub' }
+            { t: 'AI 仪表盘的额度、用量与模型分布来自本机 8090 服务与会话记录；其余页面的会话、任务、焦点都是你在本机录入的内容，不涉及任何真实账号数据。', cls: 'sub' }
           ] }
         ]}
       ]
