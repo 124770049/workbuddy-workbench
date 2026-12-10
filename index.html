@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WorkBuddy 工作台</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#f6f7f9;--surface:#fff;--muted:#f0f2f5;--border:#e3e6ea;--text:#1d2129;--sub:#6b7280;--accent:#2b6cb0;--accent-soft:#e8f1fb;--ok:#16a34a;--ok-soft:#e9f6ee;--warn:#b45309;--warn-soft:#fdf3e3;--radius:10px}
+@media(prefers-color-scheme:dark){:root{--bg:#16181d;--surface:#1f2228;--muted:#262a31;--border:#333841;--text:#e6e8eb;--sub:#9aa1ab;--accent:#7ab0ff;--accent-soft:#1e2c40;--ok:#4ade80;--ok-soft:#1b3326;--warn:#fbbf24;--warn-soft:#3a2c17}}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+button,input,textarea{font:inherit;color:inherit}
+.app{display:flex;height:100vh;overflow:hidden}
+.sidebar{width:220px;flex:0 0 220px;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:18px 12px;overflow:auto}
+.brand{padding:0 8px 16px;border-bottom:1px solid var(--border);margin-bottom:10px}
+.brand h1{margin:0;font-size:15px;font-weight:600}
+.brand p{margin:3px 0 0;font-size:12px;color:var(--sub)}
+.group{font-size:11px;color:var(--sub);letter-spacing:.06em;padding:12px 8px 6px}
+.nav{display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:8px;cursor:pointer;margin-bottom:2px;font-size:13px}
+.nav:hover{background:var(--muted)}
+.nav.active{background:var(--accent-soft);color:var(--accent);font-weight:500}
+.sidebar-foot{margin-top:auto;padding:10px 8px 0;border-top:1px solid var(--border);font-size:12px;color:var(--sub)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:6px}
+.main{flex:1;min-width:0;overflow:auto;padding:26px 30px 44px}
+.head{margin-bottom:20px}
+.head h2{margin:0;font-size:20px;font-weight:600}
+.head p{margin:4px 0 0;color:var(--sub);font-size:13px}
+.grid{display:grid;gap:14px}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g1{grid-template-columns:repeat(1,minmax(0,1fr))}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px}
+.card h3{margin:0 0 12px;font-size:14px;font-weight:600}
+.metric{background:var(--muted);border-radius:var(--radius);padding:14px 16px}
+.metric label{display:block;font-size:12px;color:var(--sub);margin-bottom:6px}
+.metric strong{font-size:24px;font-weight:600;line-height:1.2}
+.badge{display:inline-block;font-size:12px;padding:3px 9px;border-radius:6px;background:var(--accent-soft);color:var(--accent)}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.line{font-size:13px;margin:0 0 8px}
+.line:last-child{margin-bottom:0}
+.sub{color:var(--sub)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.row{display:flex;align-items:center;gap:8px}
+.btn{border:1px solid var(--border);background:var(--surface);border-radius:7px;padding:6px 12px;cursor:pointer;font-size:13px;white-space:nowrap}
+.btn:hover{background:var(--muted)}
+.btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+.input{width:100%;border:1px solid var(--border);background:var(--surface);border-radius:7px;padding:8px 10px;outline:none}
+.input:focus{border-color:var(--accent)}
+.task{display:flex;align-items:flex-start;gap:9px;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px}
+.task:last-of-type{border-bottom:0}
+.task input{margin-top:4px}
+.task.done span{text-decoration:line-through;color:var(--sub)}
+.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.col{background:var(--muted);border-radius:var(--radius);padding:12px;min-height:230px}
+.col h4{margin:0 0 10px;font-size:13px;font-weight:600}
+.ticket{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:9px;font-size:13px}
+.ticket p{margin:0 0 6px}
+.ticket small{color:var(--sub);font-size:11px}
+.bars{display:flex;align-items:flex-end;gap:10px;height:120px;padding-top:8px;margin-bottom:26px}
+.bar{flex:1;background:var(--accent-soft);border-radius:5px 5px 0 0;position:relative;min-height:6px}
+.bar span{position:absolute;bottom:-22px;left:0;right:0;text-align:center;font-size:11px;color:var(--sub)}
+.chat{display:grid;grid-template-columns:170px minmax(0,1fr) 180px;gap:14px;height:430px}
+.pane{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px;overflow:auto}
+.pane h3{margin:0 0 10px;font-size:13px;font-weight:600}
+.msg{margin-bottom:12px;font-size:13px}
+.msg .who{font-size:11px;color:var(--sub);margin-bottom:3px}
+.bubble{background:var(--muted);border-radius:8px;padding:8px 10px;display:inline-block;max-width:100%}
+.composer{display:flex;gap:8px;margin-top:10px}
+.hidden{display:none!important}
+.note{font-size:12px;color:var(--sub);margin-top:10px}
+.kv{display:flex;justify-content:space-between;align-items:center;font-size:13px;padding:6px 0;border-bottom:1px solid var(--border);gap:10px}
+.kv:last-child{border-bottom:0}
+.tag{font-size:11px;color:var(--sub);border:1px solid var(--border);border-radius:5px;padding:1px 6px}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.pill{display:inline-block;font-size:12px;padding:4px 10px;background:var(--muted);border-radius:6px;margin:0 6px 6px 0}
+.agentbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.agentbar .stamp{font-size:12px;color:var(--sub)}
+.acard{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px}
+.acard .ahead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.acard .aname{font-size:14px;font-weight:600}
+.acard .asub{font-size:11px;color:var(--sub);margin-top:2px}
+.acard .aval{font-size:28px;font-weight:600;line-height:1.15;margin:14px 0 2px}
+.acard .aunit{font-size:12px;color:var(--sub)}
+.prog{height:8px;border-radius:5px;background:var(--muted);overflow:hidden;margin:14px 0 4px}
+.prog i{display:block;height:100%;background:var(--accent);border-radius:5px}
+.prog.warn i{background:var(--warn)}
+.prog-label{font-size:11px;color:var(--sub);display:flex;justify-content:space-between}
+.acard .akv{margin-top:12px}
+/* ---- 跨 Agent 用量 / 模型分布 ---- */
+.usagebar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.usagebar .stamp{font-size:12px;color:var(--sub)}
+.usegbtn{font-size:12px;padding:5px 10px}
+.usegbtn.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+.upanel{display:grid;grid-template-columns:1.35fr 1fr;gap:14px}
+.uchart{display:flex;align-items:flex-end;gap:5px;height:175px;padding:8px 0 0;border-bottom:1px solid var(--border)}
+.uday{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;position:relative;min-width:0}
+.useg{width:100%;border-radius:3px 3px 0 0;min-height:0}
+.useg.workbuddy{background:var(--accent)}
+.useg.codex{background:var(--ok)}
+.useg.other{background:var(--warn)}
+.udlbl{position:absolute;bottom:-20px;left:0;right:0;text-align:center;font-size:10px;color:var(--sub);white-space:nowrap}
+.ulegend{display:flex;gap:14px;font-size:11px;color:var(--sub);margin:26px 0 2px}
+.ulegend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.umodel{display:flex;align-items:center;gap:8px;margin-bottom:9px;font-size:12px}
+.umodel .un{flex:0 0 148px;width:148px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.utrack{flex:1;height:10px;background:var(--muted);border-radius:5px;overflow:hidden}
+.ufill{display:block;height:100%;border-radius:5px}
+.upct{width:46px;text-align:right;color:var(--sub);font-variant-numeric:tabular-nums}
+.usrc{font-size:10px;color:var(--sub);border:1px solid var(--border);border-radius:4px;padding:0 5px;white-space:nowrap}
+.unotes{font-size:12px;color:var(--sub);line-height:1.75;margin-top:10px}
+.unotes b{color:var(--text);font-weight:600}
+@media(max-width:1000px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3,.g2,.board,.chat,.upanel{grid-template-columns:repeat(2,minmax(0,1fr))}.chat .pane:last-child{grid-column:span 2}.upanel{grid-template-columns:1fr}.umodel .un{flex-basis:110px;width:110px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><h1 id="brandTitle"></h1><p id="brandSub"></p></div>
+    <div id="navBox"></div>
+    <div class="sidebar-foot"><span class="dot"></span><span id="brandFoot"></span></div>
+  </aside>
+  <main class="main">
+    <div class="head"><h2 id="pageTitle"></h2><p id="pageDesc"></p></div>
+    <div id="views"></div>
+  </main>
+</div>
+<script src="live.js"></script>
+<script src="config.js"></script>
+<script>
+(function(){
+  var C = window.WB_CONFIG;
+  if(!C){ document.getElementById('views').textContent = '配置未加载：请确认 config.js 与 index.html 在同一目录。'; return; }
+
+  function el(tag, cls, text){
+    var n = document.createElement(tag);
+    if(cls) n.className = cls;
+    if(text != null) n.textContent = text;
+    return n;
+  }
+  function badgeCls(v){ return 'badge' + (v === 'ok' ? ' ok' : v === 'warn' ? ' warn' : ''); }
+  function appendLines(host, lines){
+    (lines || []).forEach(function(L){
+      if(typeof L === 'string'){ host.appendChild(el('p', 'line', L)); return; }
+      var p = el('p', 'line' + (L.cls ? ' ' + L.cls : ''));
+      if(L.badge) p.appendChild(el('span', badgeCls(L.badge), L.t));
+      else if(L.tag) p.appendChild(el('span', 'tag', L.t));
+      else p.textContent = L.t || '';
+      host.appendChild(p);
+    });
+  }
+  function appendKV(host, items){
+    (items || []).forEach(function(it){
+      var row = el('div', 'kv');
+      row.appendChild(el('span', null, it.k));
+      var v;
+      if(it.badge) v = el('span', badgeCls(it.badge), it.v);
+      else if(it.mono) v = el('span', 'mono', it.v);
+      else if(it.tag) v = el('span', 'tag', it.v);
+      else v = el('span', null, it.v);
+      row.appendChild(v);
+      host.appendChild(row);
+    });
+  }
+  function appendTasks(host, tasks){
+    (tasks || []).forEach(function(t){
+      var l = el('label', 'task');
+      var cb = el('input'); cb.type = 'checkbox'; cb.dataset.key = t.key;
+      l.appendChild(cb); l.appendChild(el('span', null, t.text));
+      host.appendChild(l);
+    });
+  }
+  function cardNode(card){
+    var c = el('div', 'card');
+    if(card.title){
+      var h = el('h3', null, card.title);
+      if(card.tag){ h.appendChild(document.createTextNode(' ')); h.appendChild(el('span', 'tag', card.tag)); }
+      c.appendChild(h);
+    }
+    appendLines(c, card.lines);
+    appendKV(c, card.kv);
+    appendTasks(c, card.tasks);
+
+    if(card.bars){
+      var bars = el('div', 'bars');
+      card.bars.forEach(function(b){
+        var d = el('div', 'bar'); d.style.height = b.h + '%';
+        d.appendChild(el('span', null, b.label));
+        bars.appendChild(d);
+      });
+      c.appendChild(bars);
+    }
+    (card.pills || []).forEach(function(p){ c.appendChild(el('span', 'pill', p)); });
+    (card.links || []).forEach(function(l){
+      var p = el('p', 'line');
+      var a = el('a', null, l.text); a.href = l.url; a.target = '_blank'; a.rel = 'noopener';
+      p.appendChild(a); c.appendChild(p);
+    });
+
+    if(card.custom === 'log'){
+      var line = el('p', 'mono sub', C.snapshot.line); line.id = 'logLine';
+      c.appendChild(line);
+      var row = el('div', 'row'); row.style.marginTop = '12px';
+      var file = el('input', 'input'); file.type = 'file'; file.id = 'logFile'; file.accept = '.out,.log,.txt';
+      var reset = el('button', 'btn', '恢复快照'); reset.id = 'resetLog';
+      row.appendChild(file); row.appendChild(reset); c.appendChild(row);
+      var note = el('p', 'note', card.note || ''); note.id = 'logNote'; c.appendChild(note);
+    } else if(card.custom === 'focus'){
+      var inp = el('input', 'input'); inp.id = 'focusInput'; inp.placeholder = '今天最重要的一件事';
+      c.appendChild(inp);
+      c.appendChild(el('p', 'note', '改完自动保存在本机，下次打开还在。'));
+    } else if(card.note){
+      c.appendChild(el('p', 'note', card.note));
+    }
+    return c;
+  }
+
+  /* ---- 多 Agent 实时数据块：由 window.WB_LIVE 驱动 ---- */
+  function statCard(label, value){
+    var m = el('div', 'metric');
+    m.appendChild(el('label', null, label));
+    m.appendChild(el('strong', null, value));
+    return m;
+  }
+  function agentCard(a){
+    var c = el('div', 'acard');
+    var head = el('div', 'ahead');
+    var left = el('div');
+    left.appendChild(el('div', 'aname', a.name));
+    left.appendChild(el('div', 'asub', a.subtitle || ''));
+    head.appendChild(left);
+    head.appendChild(el('span', badgeCls(a.statusTone || ''), a.status || '-'));
+    c.appendChild(head);
+    c.appendChild(el('div', 'aval', a.headline));
+    c.appendChild(el('div', 'aunit', a.headlineUnit || ''));
+    if(a.progress){
+      var pct = Math.max(0, Math.min(100, Math.round(a.progress.pct || 0)));
+      var p = el('div', 'prog' + (a.progress.tone === 'warn' ? ' warn' : ''));
+      var fill = el('i'); fill.style.width = pct + '%'; p.appendChild(fill);
+      c.appendChild(p);
+      var pl = el('div', 'prog-label');
+      pl.appendChild(el('span', null, a.progress.label || '用量'));
+      pl.appendChild(el('span', null, pct + '%'));
+      c.appendChild(pl);
+    }
+    var kv = el('div', 'akv'); appendKV(kv, a.rows || []); c.appendChild(kv);
+    if(a.note) c.appendChild(el('p', 'note', a.note));
+    c.appendChild(el('p', 'note', '抓取于 ' + (a.fetched_at || '-')));
+    return c;
+  }
+  function paintLive(node, L){
+    var stamp = node.querySelector('#liveStamp'), hint = node.querySelector('#liveHint');
+    var sum = node.querySelector('#liveSummary'), grid = node.querySelector('#agentGrid');
+    sum.textContent = ''; grid.textContent = '';
+    if(!L || !L.agents || !L.agents.length){
+      stamp.textContent = '暂无数据';
+      hint.textContent = '运行 sync-live.py 后重新打包即可显示';
+      grid.appendChild(el('p', 'note', '未找到 window.WB_LIVE。'));
+      return;
+    }
+    stamp.textContent = (L.source === '实时接口' ? '实时 ' : '快照 ') + (L.synced_at || '-') +
+      (L.service_online ? ' · 服务在线' : ' · 服务离线，用落盘快照');
+    var by = {}; L.agents.forEach(function(a){ by[a.id] = a; });
+    var wb = by.workbuddy || {}, cx = by.codex || {}, tr = by.trae || {};
+    sum.appendChild(statCard('接入 Agent', String(L.agents.length)));
+    sum.appendChild(statCard('Codex 5h 用量', cx.headline || '-'));
+    sum.appendChild(statCard('Trae 剩余积分', tr.headline || '-'));
+    sum.appendChild(statCard('WorkBuddy 余额', wb.headline || '-'));
+    L.agents.forEach(function(a){ grid.appendChild(agentCard(a)); });
+  }
+  function renderAgentsBlock(b){
+    var node = el('div', 'liveblock');
+    var bar = el('div', 'agentbar');
+    var stamp = el('span', 'stamp'); stamp.id = 'liveStamp';
+    var btn = el('button', 'btn', '实时刷新'); btn.id = 'liveRefresh';
+    var hint = el('span', 'stamp'); hint.id = 'liveHint';
+    bar.appendChild(stamp); bar.appendChild(btn); bar.appendChild(hint);
+    node.appendChild(bar);
+    var sum = el('div', 'grid g4'); sum.id = 'liveSummary'; sum.style.marginBottom = '14px';
+    node.appendChild(sum);
+    var grid = el('div', 'grid g' + (b.cols || 3)); grid.id = 'agentGrid';
+    node.appendChild(grid);
+    node._paint = function(L){ paintLive(node, L); };
+    paintLive(node, window.WB_LIVE);
+    return node;
+  }
+
+  /* ---- 跨 Agent 用量 / 模型分布：由 window.WB_LIVE.usage 驱动 ---- */
+  function uNum(n){
+    n = Number(n) || 0;
+    if(n >= 1e8) return (n / 1e8).toFixed(2) + '亿';
+    if(n >= 1e4) return (n / 1e4).toFixed(1) + '万';
+    return String(Math.round(n));
+  }
+  function uCls(src){
+    if(String(src).indexOf('WorkBuddy') >= 0) return 'workbuddy';
+    if(String(src).indexOf('Codex') >= 0) return 'codex';
+    return 'other';
+  }
+  function uColor(src){
+    var c = uCls(src);
+    return c === 'workbuddy' ? 'var(--accent)' : c === 'codex' ? 'var(--ok)' : 'var(--warn)';
+  }
+  function paintUsage(node, U){
+    var stamp = node.querySelector('#usageStamp'),
+        sum = node.querySelector('#usageSummary'),
+        chart = node.querySelector('#usageChart'),
+        models = node.querySelector('#usageModels'),
+        notes = node.querySelector('#usageNotes'),
+        title = node.querySelector('#usageChartTitle');
+    sum.textContent = ''; chart.textContent = ''; models.textContent = ''; notes.textContent = '';
+    if(!U || !U.daily){
+      stamp.textContent = '暂无数据';
+      notes.appendChild(el('p', 'note', '运行 wb-usage.py 生成 usage.json，再跑 ./build.sh 重新打包。'));
+      return;
+    }
+    var days = node._days || 7;
+    title.textContent = '近 ' + days + ' 天用量';
+    var arr = (U.daily || []).slice(-days), max = 1, i;
+    arr.forEach(function(d){ max = Math.max(max, d.requests || 0); });
+    var tot = {requests:0, tokens:0, credits:0, mset:{}};
+    arr.forEach(function(d){
+      tot.requests += d.requests || 0;
+      tot.tokens += d.tokens || 0;
+      tot.credits += d.credits || 0;
+      Object.keys(d.by_model || {}).forEach(function(m){ tot.mset[m] = 1; });
+      var h = Math.max(1, Math.round((d.requests || 0) / max * 100));
+      var col = el('div', 'uday');
+      var by = d.by_source || {}, keys = Object.keys(by);
+      keys.forEach(function(s){
+        var seg = el('div', 'useg ' + uCls(s));
+        seg.style.height = Math.max(1, Math.round(h * by[s] / Math.max(1, d.requests))) + '%';
+        seg.title = s + ' · ' + by[s] + ' 次模型请求';
+        col.appendChild(seg);
+      });
+      if(!keys.length){
+        var z = el('div', 'useg other'); z.style.height = '2px'; z.style.opacity = '.35';
+        col.appendChild(z);
+      }
+      col.title = d.date + ' · 请求 ' + (d.requests || 0) + ' 次 · token ' +
+        uNum(d.tokens) + ' · 积分 ' + (d.credits || 0);
+      col.appendChild(el('div', 'udlbl', d.date.slice(5).replace('-', '/')));
+      chart.appendChild(col);
+    });
+    sum.appendChild(statCard('窗口内模型请求', uNum(tot.requests)));
+    sum.appendChild(statCard('WorkBuddy 积分消耗', tot.credits.toFixed(2)));
+    sum.appendChild(statCard('Token（归档明细）', uNum(tot.tokens)));
+    sum.appendChild(statCard('覆盖模型数', Object.keys(tot.mset).length + ' / ' + (U.models || []).length));
+    (U.models || []).forEach(function(m){
+      var row = el('div', 'umodel');
+      var n = el('span', 'un', m.name);
+      n.title = m.name + ' · ' + m.requests + ' 次 · ' + (m.first || '?') + ' ~ ' + (m.last || '?');
+      row.appendChild(n);
+      var track = el('div', 'utrack');
+      var fill = el('i', 'ufill');
+      fill.style.width = Math.max(2, m.pct) + '%';
+      fill.style.background = uColor(m.source);
+      track.appendChild(fill); row.appendChild(track);
+      row.appendChild(el('span', 'upct', m.pct + '%'));
+      row.appendChild(el('span', 'usrc', m.source));
+      models.appendChild(row);
+    });
+    stamp.textContent = '统计于 ' + (U.generated_at || '-') + ' · 全量历史 ' +
+      (U.models || []).length + ' 个模型 · 窗口内 ' + Object.keys(tot.mset).length + ' 个';
+    (U.sources || []).forEach(function(s){
+      notes.appendChild(el('p', 'unotes', s.name + '【' + s.status + '】' + s.detail));
+    });
+    (U.notes || []).forEach(function(t){ notes.appendChild(el('p', 'unotes', '· ' + t)); });
+  }
+  function renderUsageBlock(b){
+    var node = el('div', 'usageblock');
+    node._days = 7;
+    var bar = el('div', 'usagebar');
+    bar.appendChild(el('strong', null, b.title || '跨 Agent 模型用量'));
+    var segs = el('div', 'row'); segs.style.gap = '6px';
+    var b7 = el('button', 'btn usegbtn active', '近 7 天'); b7.dataset.days = '7';
+    var b30 = el('button', 'btn usegbtn', '近 30 天'); b30.dataset.days = '30';
+    segs.appendChild(b7); segs.appendChild(b30); bar.appendChild(segs);
+    var re = el('button', 'btn', '重新采集'); re.id = 'usageRecollect'; bar.appendChild(re);
+    var stamp = el('span', 'stamp'); stamp.id = 'usageStamp'; bar.appendChild(stamp);
+    node.appendChild(bar);
+    var sum = el('div', 'grid g4'); sum.id = 'usageSummary'; sum.style.marginBottom = '14px';
+    node.appendChild(sum);
+    var panel = el('div', 'upanel');
+    var c1 = el('div', 'card');
+    var h1 = el('h3', null, '近 7 天用量'); h1.id = 'usageChartTitle'; c1.appendChild(h1);
+    var chart = el('div', 'uchart'); chart.id = 'usageChart'; c1.appendChild(chart);
+    var lg = el('div', 'ulegend');
+    [['workbuddy','WorkBuddy'],['codex','Codex'],['other','其它来源']].forEach(function(p){
+      var s = el('span', null); var i2 = el('i'); i2.className = 'useg ' + p[0];
+      i2.style.width = '9px'; i2.style.height = '9px'; i2.style.display = 'inline-block';
+      s.appendChild(i2); s.appendChild(document.createTextNode(' ' + p[1])); lg.appendChild(s);
+    });
+    c1.appendChild(lg);
+    c1.appendChild(el('p', 'note', '柱高 = 当天模型请求数，按来源堆叠；无记录的天显示细线（真实为 0，不补插值）。鼠标悬停看当天明细。'));
+    var c2 = el('div', 'card');
+    c2.appendChild(el('h3', null, '模型分布 · 全量可读历史'));
+    var ml = el('div'); ml.id = 'usageModels'; c2.appendChild(ml);
+    c2.appendChild(el('p', 'note', '统计所有可读来源里出现过的全部模型，按请求次数占比；右侧标签是所属 Agent。'));
+    panel.appendChild(c1); panel.appendChild(c2); node.appendChild(panel);
+    var c3 = el('div', 'card'); c3.style.marginTop = '14px';
+    c3.appendChild(el('h3', null, '数据来源与口径'));
+    var nt = el('div'); nt.id = 'usageNotes'; c3.appendChild(nt);
+    node.appendChild(c3);
+    node._paint = function(U){ paintUsage(node, U); };
+    paintUsage(node, window.WB_LIVE && window.WB_LIVE.usage);
+    return node;
+  }
+
+  function renderBlock(b){
+    var node;
+    if(b.kind === 'metrics'){
+      node = el('div', 'grid g' + b.cols);
+      b.items.forEach(function(it){
+        var m = el('div', 'metric');
+        m.appendChild(el('label', null, it.label));
+        var s = el('strong', null, it.value); if(it.id) s.id = it.id;
+        m.appendChild(s); node.appendChild(m);
+      });
+    } else if(b.kind === 'cards'){
+      node = el('div', 'grid g' + b.cols);
+      b.cards.forEach(function(cd){ node.appendChild(cardNode(cd)); });
+    } else if(b.kind === 'chat'){
+      node = el('div', 'chat');
+      var p1 = el('div', 'pane');
+      p1.appendChild(el('h3', null, '会话'));
+      b.sessions.forEach(function(s){ p1.appendChild(el('p', 'line' + (s.sub ? ' sub' : ''), s.text)); });
+      var h2 = el('h3', null, '已装能力'); h2.style.marginTop = '18px'; p1.appendChild(h2);
+      b.pills.forEach(function(p){ p1.appendChild(el('span', 'pill', p)); });
+      var p2 = el('div', 'pane'); p2.style.display = 'flex'; p2.style.flexDirection = 'column';
+      var body = el('div'); body.id = 'chatBody'; body.style.flex = '1'; body.style.overflow = 'auto';
+      b.messages.forEach(function(m){
+        var d = el('div', 'msg');
+        d.appendChild(el('div', 'who', m.who));
+        d.appendChild(el('div', 'bubble', m.text));
+        body.appendChild(d);
+      });
+      var composer = el('div', 'composer');
+      var ci = el('input', 'input'); ci.id = 'chatInput'; ci.placeholder = '说点什么，本地演示';
+      var cs = el('button', 'btn primary', '发送'); cs.id = 'chatSend';
+      composer.appendChild(ci); composer.appendChild(cs);
+      p2.appendChild(body); p2.appendChild(composer);
+      var p3 = el('div', 'pane');
+      p3.appendChild(el('h3', null, '插件 / 专家'));
+      appendKV(p3, b.plugins);
+      p3.appendChild(el('p', 'note', b.note || ''));
+      node.appendChild(p1); node.appendChild(p2); node.appendChild(p3);
+    } else if(b.kind === 'board'){
+      node = el('div');
+      var bd = el('div', 'board');
+      b.cols.forEach(function(col){
+        var c = el('div', 'col');
+        c.appendChild(el('h4', null, col.title + ' · ' + col.tickets.length));
+        col.tickets.forEach(function(t){
+          var d = el('div', 'ticket');
+          d.appendChild(el('p', null, t.text));
+          d.appendChild(el('small', null, t.small));
+          c.appendChild(d);
+        });
+        bd.appendChild(c);
+      });
+      node.appendChild(bd);
+      if(b.add){
+        var row = el('div', 'row'); row.style.marginTop = '14px';
+        var ni = el('input', 'input'); ni.id = 'newTicket'; ni.placeholder = '新增一条待派工任务';
+        var nb = el('button', 'btn', '加入待派工'); nb.id = 'addTicket';
+        row.appendChild(ni); row.appendChild(nb); node.appendChild(row);
+      }
+    } else if(b.kind === 'agents'){
+      node = renderAgentsBlock(b);
+    } else if(b.kind === 'usage'){
+      node = renderUsageBlock(b);
+    } else if(b.kind === 'footnote'){
+      node = el('p', 'note', b.text);
+    } else {
+      node = el('p', 'note', '未知块类型：' + b.kind);
+    }
+    node.style.marginBottom = '14px';
+    return node;
+  }
+
+  document.getElementById('brandTitle').textContent = C.brand.title;
+  document.getElementById('brandSub').textContent = C.brand.subtitle;
+  document.getElementById('brandFoot').textContent = C.brand.footer;
+
+  var navBox = document.getElementById('navBox');
+  var viewsBox = document.getElementById('views');
+  var navIndex = {};
+  C.navGroups.forEach(function(g){
+    navBox.appendChild(el('div', 'group', g.label));
+    g.items.forEach(function(it){
+      navIndex[it.id] = it;
+      var b = el('button', 'nav', it.label);
+      b.dataset.view = it.id;
+      navBox.appendChild(b);
+    });
+  });
+  C.views.forEach(function(v){
+    var sec = el('section', 'view hidden'); sec.id = 'view-' + v.id;
+    (v.blocks || []).forEach(function(b){ sec.appendChild(renderBlock(b)); });
+    viewsBox.appendChild(sec);
+  });
+
+  function show(name){
+    var meta = navIndex[name];
+    if(!meta || !document.getElementById('view-' + name)) return;
+    document.querySelectorAll('.view').forEach(function(v){ v.classList.toggle('hidden', v.id !== 'view-' + name); });
+    document.querySelectorAll('.nav').forEach(function(n){ n.classList.toggle('active', n.dataset.view === name); });
+    document.getElementById('pageTitle').textContent = meta.title;
+    document.getElementById('pageDesc').textContent = meta.desc;
+    try{ localStorage.setItem('wb-view', name); }catch(e){}
+  }
+
+  function syncDone(cb){ var t = cb.closest('.task'); if(t) t.classList.toggle('done', cb.checked); }
+  document.querySelectorAll('input[type=checkbox][data-key]').forEach(function(cb){
+    try{ cb.checked = localStorage.getItem('wb-' + cb.dataset.key) === '1'; }catch(e){}
+    syncDone(cb);
+  });
+
+  var focus = document.getElementById('focusInput');
+  if(focus){
+    try{ focus.value = localStorage.getItem('wb-focus') || C.snapshot.focusDefault; }
+    catch(e){ focus.value = C.snapshot.focusDefault; }
+  }
+
+  /* ---- 实时刷新：并行请求 codex-eink 三个端点（服务端已开启 CORS） ---- */
+  function n2(x, d){ var v = Number(x); return isFinite(v) ? v : (d || 0); }
+  function jRow(k, v, badge){ var o = {k:k, v:String(v)}; if(badge) o.badge = badge; return o; }
+  function jTime(ts){
+    try{ return new Date(ts * 1000).toLocaleString('zh-CN',
+      {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}); }
+    catch(e){ return '-'; }
+  }
+  function jCd(sec){
+    var s = Math.floor(n2(sec));
+    if(s <= 0) return '即将重置';
+    if(s < 3600) return Math.ceil(s / 60) + ' 分钟后';
+    if(s < 86400) return Math.ceil(s / 3600) + ' 小时后';
+    return Math.ceil(s / 86400) + ' 天后';
+  }
+  function liveCodex(p, old){
+    var rate = p.rate_limit || {}, a = rate.primary_window || {}, b = rate.secondary_window || {};
+    var u5 = Math.round(n2(a.used_percent)), uw = Math.round(n2(b.used_percent));
+    var o = {}; for(var k in (old || {})) o[k] = old[k];
+    o.headline = u5 + '%';
+    o.progress = {pct:u5, label:'5h 用量', tone:u5 >= 90 ? 'warn' : ''};
+    o.rows = [
+      jRow('套餐', (p.plan_type || '-').toUpperCase()),
+      jRow('每周窗口', uw + '%', uw >= 90 ? 'warn' : ''),
+      jRow('5h 重置', jCd(a.reset_after_seconds) + ' · ' + jTime(a.reset_at)),
+      jRow('Credits 余额', String((p.credits || {}).balance || '-')),
+      jRow('Agent 活动', '实时接口刷新')
+    ];
+    o.fetched_at = new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
+    o.note = 'chatgpt.com/backend-api/wham/usage · 实时接口';
+    return o;
+  }
+  function liveTrae(p, old){
+    var s = p.usage_summary || {}, used = n2(s.consumed_amount), total = n2(s.total_amount, 1);
+    var bal = n2(p.total_balance), ratio = n2(s.consumption_ratio) * 100;
+    var o = {}; for(var k in (old || {})) o[k] = old[k];
+    o.headline = String(bal);
+    o.progress = {pct:Math.round(ratio), label:'套餐已用', tone:ratio >= 90 ? 'warn' : ''};
+    o.rows = [
+      jRow('套餐总额', String(total)),
+      jRow('已用', used + ' · ' + ratio.toFixed(1) + '%'),
+      jRow('权益包', ((p.user_entitlement_pack_list || []).length) + ' 个'),
+      jRow('豆包联动', (p.doubao_subscription || {}).link_status ? '已绑定' : '未绑定'),
+      jRow('Agent 活动', '实时接口刷新')
+    ];
+    o.fetched_at = new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
+    o.note = 'api.trae.cn · 实时接口';
+    return o;
+  }
+  /* WorkBuddy：余额走 /workbuddy?live=1 的只读实时查询，签到明细仍来自日志 */
+  function liveWorkBuddy(res, old){
+    var p = res.response || {}, o = {};
+    for(var k in (old || {})) o[k] = old[k];
+    var bal = Number(p.remaining_credits);
+    o.id = 'workbuddy';
+    o.name = 'WorkBuddy';
+    o.subtitle = '签到积分 · 每日自动';
+    o.status = p.needs_attention ? '需关注' : '正常';
+    o.statusTone = p.needs_attention ? 'warn' : 'ok';
+    if(isFinite(bal)) o.headline = bal.toFixed(2);
+    o.headlineUnit = '积分余额';
+    o.progress = null;
+    o.rows = [
+      jRow('今日签到', '+' + Math.round(n2(p.today_credit)), 'ok'),
+      jRow('成长中心本次', '+' + Math.round(n2(p.growth_credits))),
+      jRow('连续签到', Math.round(n2(p.streak_days)) + ' 天'),
+      jRow('上次结果', p.result || '-'),
+      jRow('待手动任务', ((p.pending_activities || []).length) + ' 项')
+    ];
+    o.fetched_at = res.balance_live
+      ? (String(res.balance_queried_at || '').slice(11, 16) || '刚刚')
+      : (String(res.log_fetched_at || '').slice(11, 16) || '-');
+    o.note = res.balance_live
+      ? '余额：只读接口实时查询；签到明细来自日志 ' + String(res.log_fetched_at || '-').slice(5, 16)
+      : '余额：签到日志（实时查询失败：' + (res.balance_error || '未知') + '）';
+    return o;
+  }
+  function refreshLive(quiet){
+    var hint = document.getElementById('liveHint');
+    if(hint && !quiet) hint.textContent = '正在请求本机 8090 服务 ...';
+    var base = 'http://127.0.0.1:8090/';
+    function get(u){ return fetch(u).then(function(r){
+      if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }); }
+    Promise.all([
+      get(base + 'json?page=0'),
+      get(base + 'json?page=1'),
+      get(base + 'workbuddy?live=1'),
+      /* 老版本 8090 没有 /usage 时，也不能拖垮其它三张卡片的刷新 */
+      get(base + 'usage').catch(function(){ return {usage:null}; })
+    ]).then(function(res){
+      var L = window.WB_LIVE || {agents:[]};
+      var by = {}; (L.agents || []).forEach(function(a){ by[a.id] = a; });
+      var c0 = res[0].response || {}, c1 = res[1].response || {};
+      /* 服务刚重启尚未抓到数据时，保留旧快照，别把卡片清零 */
+      var wb = liveWorkBuddy(res[2], by.workbuddy || {});
+      var cx = Object.keys(c0).length ? liveCodex(c0, by.codex || {}) : (by.codex || {});
+      var tr = Object.keys(c1).length ? liveTrae(c1, by.trae || {}) : (by.trae || {});
+      var usage = (res[3] && res[3].usage) || L.usage || null;
+      window.WB_LIVE = {
+        synced_at: new Date().toLocaleString('zh-CN'),
+        service_online: true, source: '实时接口',
+        agents: [wb, cx, tr].filter(function(a){ return a && a.id; }),
+        usage: usage
+      };
+      document.querySelectorAll('.liveblock').forEach(function(n){
+        if(n._paint) n._paint(window.WB_LIVE);
+      });
+      document.querySelectorAll('.usageblock').forEach(function(n){
+        if(n._paint) n._paint(window.WB_LIVE.usage);
+      });
+      var h2 = document.getElementById('liveHint');
+      if(h2) h2.textContent = res[2].balance_live
+        ? '已刷新 · 三个 Agent 与 WorkBuddy 实时余额'
+        : '已刷新 · WorkBuddy 余额回落日志（' + (res[2].balance_error || '实时查询失败') + '）';
+      if(h2 && res[3] && res[3].usage) h2.textContent += ' · 用量与模型分布已同步';
+      else if(h2) h2.textContent += ' · 用量沿用打包快照';
+    }).catch(function(e){
+      if(quiet) return;   /* 自动刷新失败保持快照，不打扰 */
+      var h3 = document.getElementById('liveHint');
+      if(h3) h3.textContent = '刷新失败：' + e.message +
+        ' · 请确认 8090 服务在运行；当前显示打包快照';
+    });
+  }
+
+  document.addEventListener('click', function(e){
+    var t = e.target;
+    var nav = t.closest && t.closest('.nav');
+    if(nav){ show(nav.dataset.view); return; }
+    if(t.id === 'liveRefresh'){ refreshLive(); return; }
+    var segBtn = t.closest && t.closest('.usegbtn');
+    if(segBtn){
+      var ub = segBtn.closest('.usageblock');
+      if(ub){
+        ub._days = parseInt(segBtn.dataset.days, 10) || 7;
+        ub.querySelectorAll('.usegbtn').forEach(function(x){
+          x.classList.toggle('active', x === segBtn);
+        });
+        if(ub._paint) ub._paint(window.WB_LIVE && window.WB_LIVE.usage);
+      }
+      return;
+    }
+    if(t.id === 'usageRecollect'){
+      var ub2 = t.closest('.usageblock');
+      var st = ub2 && ub2.querySelector('#usageStamp');
+      if(st) st.textContent = '正在重新采集本机会话记录 ...';
+      fetch('http://127.0.0.1:8090/usage?refresh=1')
+        .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function(o){
+          if(o && o.usage){
+            window.WB_LIVE = window.WB_LIVE || {};
+            window.WB_LIVE.usage = o.usage;
+            document.querySelectorAll('.usageblock').forEach(function(n){
+              if(n._paint) n._paint(o.usage);
+            });
+          } else if(st){
+            st.textContent = '重新采集失败：' + ((o && o.error) || '服务未返回数据');
+          }
+        })
+        .catch(function(e){ if(st) st.textContent = '重新采集失败：' + e.message; });
+      return;
+    }
+    if(t.id === 'resetLog'){
+      Object.keys(C.snapshot.fields).forEach(function(k){
+        var node = document.getElementById(C.snapshot.fieldIds[k]);
+        if(node) node.textContent = C.snapshot.fields[k];
+      });
+      document.getElementById('logLine').textContent = C.snapshot.line;
+      document.getElementById('logNote').textContent = C.snapshot.note;
+      return;
+    }
+    if(t.id === 'chatSend'){
+      var inp = document.getElementById('chatInput'); var v = inp.value.trim(); if(!v) return;
+      var body = document.getElementById('chatBody');
+      var d = el('div', 'msg'); d.appendChild(el('div', 'who', '你')); d.appendChild(el('div', 'bubble', v));
+      var r = el('div', 'msg'); r.appendChild(el('div', 'who', '工作台 Demo'));
+      r.appendChild(el('div', 'bubble', '这是本地演示界面，尚未接入模型。形态确认后我再接真实能力。'));
+      body.appendChild(d); body.appendChild(r); inp.value = ''; body.scrollTop = body.scrollHeight;
+      return;
+    }
+    if(t.id === 'addTicket'){
+      var ni = document.getElementById('newTicket'); var v2 = ni.value.trim(); if(!v2) return;
+      var col = document.querySelector('#view-board .col');
+      var tk = el('div', 'ticket'); tk.appendChild(el('p', null, v2));
+      tk.appendChild(el('small', null, '手动新增 · 待派工'));
+      col.appendChild(tk); ni.value = '';
+      var n = col.querySelectorAll('.ticket').length;
+      col.querySelector('h4').textContent = '待派工 · ' + n;
+      var todo = document.getElementById('b-todo'); if(todo) todo.textContent = n;
+      return;
+    }
+  });
+
+  document.addEventListener('change', function(e){
+    var t = e.target;
+    if(t.type === 'checkbox' && t.dataset.key){
+      try{ localStorage.setItem('wb-' + t.dataset.key, t.checked ? '1' : '0'); }catch(err){}
+      syncDone(t);
+      return;
+    }
+    if(t.id === 'logFile'){
+      var f = t.files[0]; if(!f) return;
+      var reader = new FileReader();
+      reader.onload = function(){
+        var lines = String(reader.result).split(/\r?\n/).filter(function(s){ return s.trim(); });
+        var obj = null;
+        for(var i = lines.length - 1; i >= 0; i--){
+          try{ var o = JSON.parse(lines[i]); if(o && (o.result || o.step)){ obj = o; break; } }catch(err){}
+        }
+        var note = document.getElementById('logNote');
+        if(!obj){ note.textContent = '没找到可解析的 JSON 行，请确认选的是 /tmp/workbuddy-auto-signin.out'; return; }
+        var ids = C.snapshot.fieldIds;
+        if(obj.today_credit != null && ids.today) document.getElementById(ids.today).textContent = '+' + Math.round(obj.today_credit);
+        if(obj.remaining_credits != null && ids.balance) document.getElementById(ids.balance).textContent = Number(obj.remaining_credits).toFixed(2);
+        if(obj.growth_credits != null && ids.growth) document.getElementById(ids.growth).textContent = '+' + Math.round(obj.growth_credits);
+        if(obj.streak_days != null && ids.streak) document.getElementById(ids.streak).textContent = Math.round(obj.streak_days) + ' 天';
+        document.getElementById('logLine').textContent = (obj.result || '') + ' · ' + String(obj.report || '').slice(0, 110);
+        note.textContent = '已导入 ' + f.name + '，取最后一行 JSON；needs_attention=' + obj.needs_attention;
+      };
+      reader.readAsText(f);
+    }
+  });
+
+  document.addEventListener('input', function(e){
+    if(e.target.id === 'focusInput'){ try{ localStorage.setItem('wb-focus', e.target.value); }catch(err){} }
+  });
+
+  var first = C.views[0] && C.views[0].id;
+  var saved = null;
+  try{ saved = localStorage.getItem('wb-view'); }catch(e){}
+  show(navIndex[saved] ? saved : first);
+
+  /* 打开页面 3 秒后自动拉一次实时数据，之后每 2 分钟静默刷新；
+     失败保持当前快照、不弹提示，不用手动点余额也会跟着变。 */
+  setTimeout(function(){ refreshLive(true); }, 3000);
+  setInterval(function(){ refreshLive(true); }, 120000);
+})();
+</script>
+</body>
+</html>

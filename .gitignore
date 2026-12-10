@@ -1,0 +1,19 @@
+# 本机真实数据 / 采集产物（含余额、会话、路径，绝不提交）
+live.js
+usage.json
+dist/
+*.log
+
+# 打包产物与历史备份
+*.app/
+Workbench.installed-prev-*/
+Workbench-chromium.app.bak/
+preview-dashboard.png
+
+# Python / 编辑器
+__pycache__/
+*.pyc
+*.bak
+
+# macOS
+.DS_Store
