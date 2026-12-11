@@ -33,6 +33,7 @@ struct AccountEntry: Codable {
     let username: String
     let password: String?
     let totp: TOTP?
+    var status: String? = nil
 
     var summary: [String: Any] {
         [
@@ -40,6 +41,7 @@ struct AccountEntry: Codable {
             "revision": revision.uuidString,
             "name": name,
             "username": username,
+            "status": status ?? "",
             "hasPassword": password != nil,
             "hasTOTP": totp != nil
         ]

@@ -227,9 +227,17 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
         if payload["removeTOTP"] as? Bool == true { totp = nil }
         if !setup.isEmpty { totp = try TOTP(setup: setup) }
         let entry = AccountEntry(id: previous?.id ?? UUID(), revision: UUID(), name: name, username: username,
-                                 password: newPassword, totp: totp)
+                                 password: newPassword, totp: totp, status: try accountStatus(payload["status"], previous?.status))
         try store.save(entry, replacing: previous?.revision)
         return entry
+    }
+
+    private func accountStatus(_ value: Any?, _ previous: String?) throws -> String? {
+        guard let value else { return previous }
+        guard let text = value as? String else { throw VaultError.invalidAccount }
+        let status = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard status.count <= 80 else { throw VaultError.invalidAccount }
+        return status.isEmpty ? nil : status
     }
 
     private func uuid(_ key: String, in payload: [String: Any]) throws -> UUID {

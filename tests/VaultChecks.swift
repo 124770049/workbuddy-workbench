@@ -68,16 +68,18 @@ struct VaultChecks {
                                  password: "workbench-test-value", totp: totp)
         try stage("add") { try store.save(first) }
         let persisted = try stage("read") { try store.read(first.id) }
+        try expect(persisted.status == nil, "旧账号应允许缺少状态")
         try expect(persisted.password == first.password && persisted.totp?.secret == totp.secret, "钥匙串保存结果不一致")
         try expect(persisted.summary["password"] == nil && persisted.summary["totp"] == nil, "账号摘要包含凭证")
         let changed = AccountEntry(id: first.id, revision: UUID(), name: "Updated", username: first.username,
-                                   password: nil, totp: nil)
+                                   password: nil, totp: nil, status: "封禁")
         try stage("update") { try store.save(changed, replacing: first.revision) }
         do {
             try store.save(first, replacing: first.revision)
             throw CheckFailure(message: "旧版本可以覆盖已更新账号")
         } catch VaultError.changed {}
         let items = try stage("list") { try store.list() }
+        try expect(items.first?.status == "封禁" && items.first?.summary["status"] as? String == "封禁", "状态未正确保存或展示")
         try expect(items.count == 1 && items[0].revision == changed.revision && items[0].password == nil, "账号更新结果不一致")
         try stage("delete") { try store.delete(changed.id, revision: changed.revision) }
         let remaining = try store.list()

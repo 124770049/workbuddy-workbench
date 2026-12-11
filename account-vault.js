@@ -32,6 +32,7 @@
             <button type="button" class="btn" data-operation="edit">编辑</button>
           </div>
           <div class="kv"><span>登录账号</span><span class="vault-account-text" data-username></span></div>
+          <div class="kv"><span>状态</span><span class="vault-account-text" data-account-status></span></div>
           <div class="kv"><span>密码</span><span class="vault-account-text" data-password></span></div>
           <div class="kv"><span>2FA</span><span class="badge" data-totp></span></div>
           <div class="kv" data-code-row hidden>
@@ -62,6 +63,7 @@
         <div class="vault-fields">
           <label>平台或名称<input name="name" class="input" type="text" required maxlength="160"></label>
           <label>登录账号<input name="username" class="input" type="text" required maxlength="320" autocomplete="off" spellcheck="false"></label>
+          <label>状态<input name="status" class="input" type="text" maxlength="80" placeholder="例如 Free、Plus、封禁（可留空）"></label>
           <label>密码<input name="password" class="input" type="password" maxlength="4096" autocomplete="new-password"></label>
           <label>2FA 设置<input name="totpSetup" class="input" type="password" maxlength="8192" autocomplete="new-password" placeholder="Base32 设置密钥或 otpauth 链接"></label>
           <label class="row" data-remove-password hidden><input type="checkbox" name="removePassword">清除已保存的密码</label>
@@ -139,6 +141,7 @@
       editor.hidden = true;
       list.replaceChildren();
       get('[data-username]').textContent = '';
+      get('[data-account-status]').textContent = '';
       get('[data-account-name]').textContent = '';
       get('[data-totp]').textContent = '';
       get('[data-delete-confirmation]').hidden = true;
@@ -200,6 +203,7 @@
       if (!account) return;
       get('[data-account-name]').textContent = account.name;
       get('[data-username]').textContent = account.username;
+      get('[data-account-status]').textContent = account.status || '未填写';
       get('[data-totp]').textContent = account.hasTOTP ? '已配置 · 本机生成' : '未配置';
       operation('revealPassword').hidden = !account.hasPassword;
       operation('copyPassword').hidden = !account.hasPassword;
@@ -225,7 +229,7 @@
         var name = document.createElement('strong');
         name.textContent = account.name;
         var username = document.createElement('small');
-        username.textContent = account.username;
+        username.textContent = account.status ? account.username + ' · ' + account.status : account.username;
         button.append(name, username);
         list.appendChild(button);
       });
@@ -240,6 +244,7 @@
       get('[data-editor-title]').textContent = account ? '编辑账号' : '新增账号';
       form.name.value = account ? account.name : '';
       form.username.value = account ? account.username : '';
+      form.status.value = account ? account.status || '' : '';
       form.password.placeholder = account && account.hasPassword ? '留空保留已保存的密码' : '可留空';
       form.totpSetup.placeholder = account && account.hasTOTP ? '留空保留已保存的 2FA' : 'Base32 设置密钥或 otpauth 链接';
       get('[data-remove-password]').hidden = !account || !account.hasPassword;
@@ -295,7 +300,7 @@
       event.preventDefault();
       if (!expiresAt || busy) return;
       var payload = {
-        name: form.name.value, username: form.username.value, password: form.password.value,
+        name: form.name.value, username: form.username.value, status: form.status.value, password: form.password.value,
         totpSetup: form.totpSetup.value, removePassword: form.removePassword.checked, removeTOTP: form.removeTOTP.checked
       };
       if (editing) { payload.id = editing.id; payload.revision = editing.revision; }
