@@ -65,8 +65,11 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
         let payload = request["payload"] as? [String: Any] ?? [:]
         switch action {
         case "openVerifier":
-            app.openVerifier()
-            reply(true, nil)
+            if NSWorkspace.shared.open(verifierURL) {
+                reply(true, nil)
+            } else {
+                reply(nil, "无法打开默认浏览器。请复制「网页版验证器」的链接后在浏览器中打开。")
+            }
         case "unlock":
             unlock(reply)
         case "lock":
@@ -182,13 +185,14 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "delete":
             try store.delete(try uuid("id", in: payload), revision: try uuid("revision", in: payload))
             return .value(true)
-        case "copyUsername", "copyPassword", "code", "copyCode":
+        case "copyUsername", "revealPassword", "copyPassword", "code", "copyCode":
             let entry = try store.read(try uuid("id", in: payload))
             if action == "copyUsername" {
                 return .clipboard(text: entry.username, expires: nil, response: true)
             }
-            if action == "copyPassword" {
+            if action == "revealPassword" || action == "copyPassword" {
                 guard let password = entry.password else { throw VaultError.noPassword }
+                if action == "revealPassword" { return .value(["password": password]) }
                 return .clipboard(text: password, expires: nil, response: true)
             }
             guard let totp = entry.totp else { throw VaultError.noTOTP }
@@ -302,7 +306,6 @@ private final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationD
     private let vault = VaultBridge()
     fileprivate var mainWindow: NSWindow?
     fileprivate var mainWebView: WKWebView?
-    private var verifierWindow: NSWindow?
 
     static func main() {
         let app = NSApplication.shared
@@ -339,20 +342,6 @@ private final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationD
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    fileprivate func openVerifier() {
-        if let verifierWindow {
-            verifierWindow.makeKeyAndOrderFront(nil)
-            return
-        }
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        let webView = WKWebView(frame: .zero, configuration: configuration)
-        let window = makeWindow(title: "网页版验证器 · BaseToolbox", size: NSSize(width: 1000, height: 780), webView: webView)
-        verifierWindow = window
-        webView.load(URLRequest(url: verifierURL))
-        window.makeKeyAndOrderFront(nil)
-    }
-
     private func makeWindow(title: String, size: NSSize, webView: WKWebView) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -368,15 +357,10 @@ private final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationD
     }
 
     func windowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow else { return }
-        if window === verifierWindow {
-            verifierWindow = nil
-        } else if window === mainWindow {
-            vault.lock()
-            mainWindow = nil
-            mainWebView = nil
-            verifierWindow?.close()
-        }
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        vault.lock()
+        mainWindow = nil
+        mainWebView = nil
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -385,12 +369,6 @@ private final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationD
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         if webView === mainWebView, isWorkbenchURL(url), action.targetFrame?.isMainFrame == true {
-            decisionHandler(.allow)
-            return
-        }
-        if webView === verifierWindow?.contentView, url.scheme == "https", url.host == verifierURL.host,
-           url.port == nil, url.user == nil, url.password == nil, url.path == verifierURL.path,
-           action.targetFrame?.isMainFrame == true {
             decisionHandler(.allow)
             return
         }

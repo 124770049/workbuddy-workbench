@@ -17,7 +17,11 @@ enum VaultError: LocalizedError {
         case .authentication: return "系统验证未完成，账号库保持锁定。"
         case .busy: return "正在处理另一项账号操作。"
         case .changed: return "此账号已变更，请刷新列表后重试。"
-        case .keychain(let status): return "钥匙串操作失败（系统错误 \(status)）。"
+        case .keychain(let status):
+            if [errSecAuthFailed, errSecUserCanceled, errSecInteractionNotAllowed].contains(status) {
+                return "macOS 未授权访问钥匙串。请重新解锁，并在系统提示时允许 Workbench 访问。"
+            }
+            return "钥匙串操作失败（系统错误 \(status)）。"
         }
     }
 }

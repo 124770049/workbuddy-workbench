@@ -902,7 +902,7 @@ a:hover{text-decoration:underline}
     document.querySelectorAll('.nav').forEach(function(n){ n.classList.toggle('active', n.dataset.view === name); });
     document.getElementById('pageTitle').textContent = meta.title;
     document.getElementById('pageDesc').textContent = meta.desc;
-    if(name !== 'accounts') window.WB_ACCOUNTS.lock();
+    window.WB_ACCOUNTS.setVisible(name === 'accounts');
     try{ localStorage.setItem('wb-view', name); }catch(e){}
   }
 

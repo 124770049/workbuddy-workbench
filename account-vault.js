@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var lockCurrent = function () {};
+  var updateVisibility = function () {};
 
   function create() {
     var node = document.createElement('div');
@@ -26,13 +26,13 @@
           <h3>账号</h3>
           <div data-list></div>
         </section>
-        <section class="card" data-account>
+        <section class="card" data-account-detail>
           <div class="vault-header">
             <h3 data-account-name></h3>
             <button type="button" class="btn" data-operation="edit">编辑</button>
           </div>
           <div class="kv"><span>登录账号</span><span class="vault-account-text" data-username></span></div>
-          <div class="kv"><span>密码</span><span data-password></span></div>
+          <div class="kv"><span>密码</span><span class="vault-account-text" data-password></span></div>
           <div class="kv"><span>2FA</span><span class="badge" data-totp></span></div>
           <div class="kv" data-code-row hidden>
             <span>当前验证码</span>
@@ -41,6 +41,7 @@
           </div>
           <div class="vault-actions">
             <button type="button" class="btn" data-operation="copyUsername">复制账号</button>
+            <button type="button" class="btn" data-operation="revealPassword" aria-pressed="false">显示密码</button>
             <button type="button" class="btn" data-operation="copyPassword">复制密码</button>
             <button type="button" class="btn primary" data-operation="code">显示验证码</button>
             <button type="button" class="btn" data-operation="copyCode">复制验证码</button>
@@ -66,6 +67,7 @@
           <label class="row" data-remove-password hidden><input type="checkbox" name="removePassword">清除已保存的密码</label>
           <label class="row" data-remove-totp hidden><input type="checkbox" name="removeTOTP">移除已保存的 2FA</label>
         </div>
+        <p class="note">启用 2FA 时请填设置密钥、链接或导入二维码。当前的六位验证码会随时间更新。</p>
         <div class="vault-actions">
           <button type="button" class="btn" data-operation="scanQR">导入二维码图片</button>
           <button type="submit" class="btn primary">保存到钥匙串</button>
@@ -85,8 +87,12 @@
     var expiresAt = 0;
     var expiryTimer = 0;
     var codeTimer = 0;
+    var passwordTimer = 0;
     var busy = false;
     var generation = 0;
+    var codeRequest = 0;
+    var passwordRequest = 0;
+    var visible = false;
 
     operation('unlock').hidden = !bridge;
     if (!bridge) {
@@ -100,11 +106,21 @@
     function feedback(message) { status.textContent = message; }
 
     function clearCode() {
+      codeRequest++;
       window.clearInterval(codeTimer);
       codeTimer = 0;
       get('[data-code-row]').hidden = true;
       get('[data-code]').textContent = '';
       get('[data-countdown]').textContent = '';
+    }
+
+    function hidePassword() {
+      passwordRequest++;
+      window.clearTimeout(passwordTimer);
+      var button = operation('revealPassword');
+      button.textContent = '显示密码';
+      button.setAttribute('aria-pressed', 'false');
+      get('[data-password]').textContent = current ? (current.hasPassword ? '••••••••' : '未保存') : '';
     }
 
     function lock(message) {
@@ -117,13 +133,13 @@
       clearCode();
       accounts = [];
       current = null;
+      hidePassword();
       editing = null;
       editor.reset();
       editor.hidden = true;
       list.replaceChildren();
       get('[data-username]').textContent = '';
       get('[data-account-name]').textContent = '';
-      get('[data-password]').textContent = '';
       get('[data-totp]').textContent = '';
       get('[data-delete-confirmation]').hidden = true;
       get('[data-accounts]').hidden = true;
@@ -133,7 +149,20 @@
       feedback(message || '');
       send('lock').catch(function () {});
     }
-    lockCurrent = lock;
+    updateVisibility = function (isVisible) {
+      if (visible === isVisible) return;
+      visible = isVisible;
+      if (!visible) {
+        clearCode();
+        hidePassword();
+        if (!editor.hidden) closeEditor();
+      } else if (expiresAt && expiresAt * 1000 <= Date.now()) {
+        lock('账号库已自动锁定。');
+      } else {
+        loadCode();
+      }
+    };
+    window.addEventListener('blur', hidePassword);
 
     async function run(action, payload, onSuccess) {
       if (!bridge || busy) return;
@@ -145,7 +174,7 @@
         if (generation === checkpoint) onSuccess(result);
       } catch (error) {
         if (generation === checkpoint) {
-          var message = error.message || String(error);
+          var message = (error && error.message) || String(error);
           if (message.includes('已锁定')) lock(message);
           else feedback(message);
         }
@@ -160,7 +189,8 @@
     function select(account) {
       current = account || null;
       clearCode();
-      get('[data-account]').hidden = !account;
+      hidePassword();
+      get('[data-account-detail]').hidden = !account;
       get('[data-delete-confirmation]').hidden = true;
       list.querySelectorAll('button').forEach(function (button) {
         var selected = account && button.dataset.account === account.id;
@@ -170,11 +200,12 @@
       if (!account) return;
       get('[data-account-name]').textContent = account.name;
       get('[data-username]').textContent = account.username;
-      get('[data-password]').textContent = account.hasPassword ? '••••••••' : '未保存';
       get('[data-totp]').textContent = account.hasTOTP ? '已配置 · 本机生成' : '未配置';
+      operation('revealPassword').hidden = !account.hasPassword;
       operation('copyPassword').hidden = !account.hasPassword;
       operation('code').hidden = !account.hasTOTP;
       operation('copyCode').hidden = !account.hasTOTP;
+      loadCode();
     }
 
     function updateList(newAccounts, preferred) {
@@ -204,6 +235,7 @@
     function openEditor(account) {
       editing = account || null;
       clearCode();
+      hidePassword();
       editor.reset();
       get('[data-editor-title]').textContent = account ? '编辑账号' : '新增账号';
       form.name.value = account ? account.name : '';
@@ -226,7 +258,7 @@
 
     function showCode(result) {
       clearCode();
-      var id = current.id;
+      if (!visible || !editor.hidden || !current || !current.hasTOTP) return;
       get('[data-code-row]').hidden = false;
       get('[data-code]').textContent = result.code;
       function tick() {
@@ -236,14 +268,27 @@
         } else {
           get('[data-code]').textContent = '—';
           get('[data-countdown]').textContent = '正在更新';
-          if (!busy) {
-            window.clearInterval(codeTimer);
-            run('code', { id: id }, showCode);
-          }
+          window.clearInterval(codeTimer);
+          loadCode();
         }
       }
       codeTimer = window.setInterval(tick, 250);
       tick();
+    }
+
+    async function loadCode() {
+      if (!visible || !bridge || !expiresAt || !editor.hidden || !current || !current.hasTOTP) return;
+      var request = ++codeRequest;
+      try {
+        var result = await send('code', { id: current.id });
+        if (request === codeRequest) showCode(result);
+      } catch (error) {
+        if (request !== codeRequest) return;
+        clearCode();
+        var message = (error && error.message) || String(error);
+        if (message.includes('已锁定')) lock(message);
+        else feedback(message);
+      }
     }
 
     editor.addEventListener('submit', function (event) {
@@ -267,13 +312,18 @@
       var button = event.target.closest('[data-operation], [data-account]');
       if (!button) return;
       var action = button.dataset.operation;
-      if (action === 'openVerifier' && !bridge) return;
+      if (action === 'openVerifier') {
+        if (!bridge) return;
+        event.preventDefault();
+        send(action).catch(function (error) { feedback((error && error.message) || String(error)); });
+        return;
+      }
       event.preventDefault();
       if (action === 'lock') { lock('账号库已锁定。'); return; }
       if (busy) return;
       feedback('');
-      if (action === 'openVerifier') { run(action, null, function () {}); return; }
       if (action === 'unlock') {
+        feedback('请在 macOS 的验证窗口完成解锁。');
         run('unlock', null, function (result) {
           expiresAt = result.expiresAt;
           expiryTimer = window.setTimeout(function () { lock('账号库已自动锁定。'); }, Math.max(0, expiresAt * 1000 - Date.now()));
@@ -282,6 +332,7 @@
           operation('unlock').hidden = true;
           ['new', 'list', 'lock'].forEach(function (name) { operation(name).hidden = false; });
           updateList(result.accounts);
+          feedback('');
         });
         return;
       }
@@ -292,16 +343,29 @@
         openEditor(action === 'edit' ? current : null);
       } else if (action === 'cancel') {
         closeEditor();
+        loadCode();
       } else if (action === 'list') {
         closeEditor();
         var selectedId = current && current.id;
         run('list', null, function (result) { updateList(result, selectedId); });
       } else if (action === 'scanQR') {
         run(action, null, function (setup) {
-          if (setup) { form.totpSetup.value = setup; form.removeTOTP.checked = false; feedback('已读取二维码，保存后生效。'); }
+          if (setup && !editor.hidden) { form.totpSetup.value = setup; form.removeTOTP.checked = false; feedback('已读取二维码，保存后生效。'); }
         });
       } else if (action === 'remove' || action === 'cancelDelete') {
         get('[data-delete-confirmation]').hidden = action !== 'remove';
+      } else if (action === 'code') {
+        loadCode();
+      } else if (action === 'revealPassword' && current) {
+        if (button.getAttribute('aria-pressed') === 'true') { hidePassword(); return; }
+        var request = ++passwordRequest;
+        run(action, { id: current.id }, function (result) {
+          if (!visible || request !== passwordRequest) return;
+          get('[data-password]').textContent = result.password;
+          button.textContent = '隐藏密码';
+          button.setAttribute('aria-pressed', 'true');
+          passwordTimer = window.setTimeout(hidePassword, 15000);
+        });
       } else if (current) {
         var id = current.id;
         var revision = current.revision;
@@ -309,9 +373,9 @@
           if (action === 'delete') {
             updateList(accounts.filter(function (account) { return account.id !== id; }));
             feedback('账号已从钥匙串删除。');
-          } else if (action === 'code' || action === 'copyCode') {
+          } else if (action === 'copyCode') {
             showCode(result);
-            if (action === 'copyCode') feedback('已复制当前验证码。');
+            feedback('已复制当前验证码。');
           } else {
             feedback(action === 'copyPassword' ? '已复制密码。' : '已复制登录账号。');
           }
@@ -321,5 +385,5 @@
     return node;
   }
 
-  window.WB_ACCOUNTS = { create: create, lock: function () { lockCurrent(); } };
+  window.WB_ACCOUNTS = { create: create, setVisible: function (visible) { updateVisibility(visible); } };
 })();
