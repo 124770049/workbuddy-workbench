@@ -7,7 +7,7 @@
 
 | 视图 | 内容 |
 | --- | --- |
-| 签到控制台 | 本机自动签到日志、定时任务、成长中心待办（可导入日志） |
+| 签到控制台 | 本机自动签到日志、定时任务、成长中心待办（可导入日志，也可点「立即执行签到」手动补跑） |
 | **AI 仪表盘** | 三个 Agent 真实额度 + 近 7/30 天用量 + 全量模型分布 |
 | AI 工作台 / Harness | 会话列表（切换 / 新建 / 重命名 / 删除）+ 对话区 + 插件与专家；输入框可离线试发消息，消息可一键派工 |
 | Agent 任务看板 | 待派工 / 进行中 / 待验收三列；新增、推进 / 退回、拖拽、删除任务，计数与仪表盘联动 |
@@ -83,6 +83,7 @@ open index.html                  # 浏览器直接预览（config.js 是外链�
 | `/json?page=1` | Trae CN 积分与套餐用量 |
 | `/workbuddy?live=1` | 签到日志明细 + 只读实时余额 |
 | `/usage` | 跨 Agent 用量与模型分布（`?refresh=1` 强制重新采集） |
+| `/signin?run=1` | 手动执行 `signin.py auto`；不带 `?run=1` 只返回说明，不执行 |
 
 `wb-usage.py` 的统计口径：
 
@@ -94,6 +95,8 @@ open index.html                  # 浏览器直接预览（config.js 是外链�
 - 各平台积分口径不同，不跨平台相加
 
 页面默认展示打包时的快照（离线可用），点「实时刷新」并行请求四个端点；用量模块另有「重新采集」按钮强制重扫本机会话记录。刷新后任务看板顶部的「活跃 Agent」也会跟着 `WB_LIVE.agents` 同步。
+
+**手动签到按钮**不是演示交互：前端 fetch 本机 8090 的 `/signin?run=1`，服务端用与 `workbuddy-auto-signin.plist` 相同的环境变量（`SSL_CERT_FILE`、`PYTHONIOENCODING`、工作目录）执行 `signin.py auto`，并把 stdout 的 JSON 行追加回 `/tmp/workbuddy-auto-signin.out`，再返回最新日志供页面更新指标。安全约束：仅 `127.0.0.1` / `::1` 可调用（其它地址 403）、`?run=1` 才执行、服务端带并发锁与 480s 超时；脚本自身幂等，今日已签返回 `ALREADY`。执行需要 8090 服务在线——纯静态 HTML 无法直接运行本地脚本。
 
 ## 隐私 / 不要提交
 
@@ -116,5 +119,6 @@ git push
 
 - 页面显示「暂无数据」：跑 `./build.sh` 生成 `live.js`；或先 `cp live.example.js live.js`
 - 实时刷新失败：确认 8090 服务在运行且带 CORS 头；离线时自动显示打包快照
+- 点「立即执行签到」提示无法连接：按钮依赖 8090 服务，用 `launchctl kickstart -k gui/501/com.jue.codex-eink` 重启后再试；端点仅本机回环可调
 - 打包后还是旧内容：`config.js` 改动必须 `./build.sh --app` 重新打包
 - 找不到 zstd：`brew install zstd`；缺它只会让 Codex 归档模型名不可用，用量仍按 turn 统计

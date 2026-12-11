@@ -17,6 +17,8 @@
  *   board    本地任务看板 { cols:[{title,tickets}], add:true }
  *                 待派工 / 进行中 / 待验收三列，可新增、推进 / 退回、拖拽、删除；
  *                 列计数与顶部 metrics 联动，数据存 localStorage
+ *   signin   手动签到   { title } —— 调本机 8090 的 /signin?run=1，等价执行
+ *                 signin.py auto；幂等（已签返回 ALREADY），执行后刷新指标
  *   footnote 页脚说明   { text }
  *
  * 数据文件：
@@ -51,7 +53,7 @@ window.WB_CONFIG = {
       label: '本机 · 真实数据',
       items: [
         { id: 'signin', label: '签到控制台', title: '签到自动化控制台',
-          desc: '签到日志、定时任务与成长中心待办；可导入 /tmp/workbuddy-auto-signin.out 刷新' },
+          desc: '签到日志、定时任务与成长中心待办；可导入日志刷新，也可点「立即执行签到」手动补跑' },
         { id: 'metrics', label: 'AI 仪表盘', title: 'AI 仪表盘 · 多 Agent 额度与模型用量',
           desc: 'WorkBuddy / Codex / Trae 真实额度，以及跨所有模型的近 7/30 天用量与全量模型分布' }
       ]
@@ -119,7 +121,8 @@ window.WB_CONFIG = {
           { title: '最近一次执行', custom: 'log',
             note: '选择 /tmp/workbuddy-auto-signin.out 可导入真实日志，自动读最后一行 JSON 更新上方指标。' }
         ]},
-        { kind: 'footnote', text: '本页为 2026-12-10 09:45 的真实快照，可用「导入日志」刷新；AI 仪表盘读本机 8090 实时数据。其余页面是本地工作区，内容只存这台机器。' }
+        { kind: 'signin', title: '手动执行签到脚本' },
+        { kind: 'footnote', text: '签到快照可用「导入日志」刷新，也可点「立即执行签到」手动补跑；AI 仪表盘读本机 8090 实时数据。其余页面是本地工作区，内容只存这台机器。' }
       ]
     },
 

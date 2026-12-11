@@ -159,6 +159,9 @@ a:hover{text-decoration:underline}
 .bform #newTicket{flex:1 1 240px;width:auto;min-width:180px}
 .bform select{width:auto;min-width:104px;flex:0 0 auto}
 .wshint{font-size:12px;color:var(--sub);margin-top:10px;min-height:18px}
+.signinbox .btn{min-width:150px}
+.signinbox .stamp{font-size:12px;color:var(--sub)}
+#signinHint{min-height:18px}
 @media(max-width:1000px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3,.g2,.board,.chat,.upanel{grid-template-columns:repeat(2,minmax(0,1fr))}.chat .pane:last-child{grid-column:span 2}.upanel{grid-template-columns:1fr}.umodel .un{flex-basis:110px;width:110px}}
 </style>
 </head>
@@ -797,6 +800,23 @@ a:hover{text-decoration:underline}
     if(act === 'board-reset'){ wsResetBoard(); return; }
   }
 
+  /* ---- 手动执行签到脚本：调本机 8090 /signin?run=1 ---- */
+  function renderSigninBlock(b){
+    var node = el('div', 'card signinbox');
+    node.appendChild(el('h3', null, b.title || '手动执行签到脚本'));
+    node.appendChild(el('p', 'line',
+      '点击后调用本机 8090 服务的 /signin?run=1，等价于在终端执行 python3 signin.py auto。'));
+    node.appendChild(el('p', 'line sub',
+      '脚本幂等（今日已签返回 ALREADY），仅 127.0.0.1 可调用，服务端带并发锁与超时；通常几秒到数十秒。'));
+    var row = el('div', 'row'); row.style.marginTop = '12px';
+    var btn = el('button', 'btn primary', '立即执行签到'); btn.dataset.act = 'signin-run';
+    var stamp = el('span', 'stamp'); stamp.id = 'signinStamp';
+    stamp.textContent = '上次结果：见「最近一次执行」；点按钮可手动补跑';
+    row.appendChild(btn); row.appendChild(stamp); node.appendChild(row);
+    var hint = el('p', 'note'); hint.id = 'signinHint'; node.appendChild(hint);
+    return node;
+  }
+
   function renderBlock(b){
     var node;
     if(b.kind === 'metrics'){
@@ -818,6 +838,8 @@ a:hover{text-decoration:underline}
       node = renderAgentsBlock(b);
     } else if(b.kind === 'usage'){
       node = renderUsageBlock(b);
+    } else if(b.kind === 'signin'){
+      node = renderSigninBlock(b);
     } else if(b.kind === 'footnote'){
       node = el('p', 'note', b.text);
     } else {
@@ -934,7 +956,7 @@ a:hover{text-decoration:underline}
     o.headlineUnit = '积分余额';
     o.progress = null;
     o.rows = [
-      jRow('今日签到', '+' + Math.round(n2(p.today_credit)), 'ok'),
+      jRow('今日签到', '+' + Math.round(n2(p.today_credit != null ? p.today_credit : p.credit)), 'ok'),
       jRow('成长中心本次', '+' + Math.round(n2(p.growth_credits))),
       jRow('连续签到', Math.round(n2(p.streak_days)) + ' 天'),
       jRow('上次结果', p.result || '-'),
@@ -948,6 +970,59 @@ a:hover{text-decoration:underline}
       : '余额：签到日志（实时查询失败：' + (res.balance_error || '未知') + '）';
     return o;
   }
+  /* 把签到日志 JSON 应用到顶部四个指标。
+     注意：CLAIMED 行用 credit 字段，ALREADY 行用 today_credit，都要兼容。 */
+  function applySigninPayload(obj, note){
+    var ids = C.snapshot.fieldIds;
+    var today = obj.today_credit != null ? obj.today_credit : obj.credit;
+    if(today != null && ids.today){
+      document.getElementById(ids.today).textContent = '+' + Math.round(n2(today));
+    }
+    if(obj.remaining_credits != null && ids.balance){
+      document.getElementById(ids.balance).textContent = Number(obj.remaining_credits).toFixed(2);
+    }
+    if(obj.growth_credits != null && ids.growth){
+      document.getElementById(ids.growth).textContent = '+' + Math.round(n2(obj.growth_credits));
+    }
+    if(obj.streak_days != null && ids.streak){
+      document.getElementById(ids.streak).textContent = Math.round(n2(obj.streak_days)) + ' 天';
+    }
+    var ll = document.getElementById('logLine');
+    if(ll) ll.textContent = (obj.result || '') + ' · ' + String(obj.report || '').slice(0, 110);
+    if(note){ var ln = document.getElementById('logNote'); if(ln) ln.textContent = note; }
+    return obj;
+  }
+
+  /* 手动补跑签到：调用本机服务，成功后更新指标并触发一次实时刷新 */
+  function runSigninNow(){
+    var btn = document.querySelector('[data-act="signin-run"]');
+    var hint = document.getElementById('signinHint');
+    var stamp = document.getElementById('signinStamp');
+    if(!btn) return;
+    btn.disabled = true; btn.textContent = '执行中 ...';
+    if(hint) hint.textContent = '正在调用本机 8090 执行 signin.py auto（最长约 8 分钟）...';
+    fetch('http://127.0.0.1:8090/signin?run=1')
+      .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(o){
+        btn.disabled = false; btn.textContent = '立即执行签到';
+        if(!o || o.ok !== true){
+          if(hint) hint.textContent = '执行失败：' + ((o && o.error) || '未知原因');
+          return;
+        }
+        applySigninPayload(o.response || {}, '手动执行完成，取服务端返回的最新日志');
+        if(stamp) stamp.textContent = '上次结果：' + (o.result || '-') + ' · ' +
+          (o.duration || 0) + 's · ' + (o.ran_at || '');
+        if(hint) hint.textContent = '执行成功：' + (o.report || o.result || '') +
+          ' · 已更新上方指标与实时余额';
+        refreshLive();
+      })
+      .catch(function(e){
+        btn.disabled = false; btn.textContent = '立即执行签到';
+        if(hint) hint.textContent = '无法连接本机 8090：' + e.message +
+          '（确认 com.jue.codex-eink 服务在运行）';
+      });
+  }
+
   function refreshLive(quiet){
     var hint = document.getElementById('liveHint');
     if(hint && !quiet) hint.textContent = '正在请求本机 8090 服务 ...';
@@ -1002,7 +1077,10 @@ a:hover{text-decoration:underline}
     var nav = t.closest && t.closest('.nav');
     if(nav){ show(nav.dataset.view); return; }
     var act = t.closest && t.closest('[data-act]');
-    if(act){ wsAction(act.dataset.act, act.dataset); return; }
+    if(act){
+      if(act.dataset.act === 'signin-run'){ runSigninNow(); return; }
+      wsAction(act.dataset.act, act.dataset); return;
+    }
     if(t.id === 'liveRefresh'){ refreshLive(); return; }
     var segBtn = t.closest && t.closest('.usegbtn');
     if(segBtn){
@@ -1066,13 +1144,7 @@ a:hover{text-decoration:underline}
         }
         var note = document.getElementById('logNote');
         if(!obj){ note.textContent = '没找到可解析的 JSON 行，请确认选的是 /tmp/workbuddy-auto-signin.out'; return; }
-        var ids = C.snapshot.fieldIds;
-        if(obj.today_credit != null && ids.today) document.getElementById(ids.today).textContent = '+' + Math.round(obj.today_credit);
-        if(obj.remaining_credits != null && ids.balance) document.getElementById(ids.balance).textContent = Number(obj.remaining_credits).toFixed(2);
-        if(obj.growth_credits != null && ids.growth) document.getElementById(ids.growth).textContent = '+' + Math.round(obj.growth_credits);
-        if(obj.streak_days != null && ids.streak) document.getElementById(ids.streak).textContent = Math.round(obj.streak_days) + ' 天';
-        document.getElementById('logLine').textContent = (obj.result || '') + ' · ' + String(obj.report || '').slice(0, 110);
-        note.textContent = '已导入 ' + f.name + '，取最后一行 JSON；needs_attention=' + obj.needs_attention;
+        applySigninPayload(obj, '已导入 ' + f.name + '，取最后一行 JSON；needs_attention=' + obj.needs_attention);
       };
       reader.readAsText(f);
     }
