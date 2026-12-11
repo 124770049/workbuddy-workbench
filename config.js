@@ -19,6 +19,8 @@
  *                 列计数与顶部 metrics 联动，数据存 localStorage
  *   signin   手动签到   { title } —— 调本机 8090 的 /signin?run=1，等价执行
  *                 signin.py auto；幂等（已签返回 ALREADY），执行后刷新指标
+ *   accounts 桌面账号管理
+ *   usage-notes 用量来源与统计口径
  *   footnote 页脚说明   { text }
  *
  * 数据文件：
@@ -72,6 +74,8 @@ window.WB_CONFIG = {
     {
       label: '其他',
       items: [
+        { id: 'accounts', label: '账号管理', title: '账号管理',
+          desc: '管理登录账号、密码和两步验证码' },
         { id: 'about', label: '关于与复刻', title: '关于与复刻',
           desc: '桌面端形态、真实数据来源、本地交互与隐私说明' }
       ]
@@ -187,33 +191,10 @@ window.WB_CONFIG = {
     {
       id: 'metrics',
       blocks: [
-        { kind: 'footnote', text: '真实数据 · 三个 Agent 的额度与运行状态，加上跨所有模型的近 7 天用量与模型分布；由 build.sh 打包时从本机会话记录汇总。' },
         { kind: 'agents', cols: 3 },
         /* 近 7 天用量 + 模型分布：真实数据，统计所有来源的模型（不只 WorkBuddy）。
            7/30 天切换、重新采集、来源与口径说明都在 index.html 的 usage 渲染器里。 */
         { kind: 'usage', title: '跨 Agent 模型用量' },
-        { kind: 'cards', cols: 2, cards: [
-          { title: '数据来源', lines: [
-            { t: 'codex-eink 本机服务 · 127.0.0.1:8090', cls: 'mono' },
-            'page=0 → Codex：chatgpt.com/backend-api/wham/usage',
-            'page=1 → Trae：api.trae.cn/.../ide_user_ent_usage',
-            '/workbuddy?live=1 → WorkBuddy：签到日志 + 只读余额接口',
-            '/usage → 跨所有模型：wb-usage.py 扫描本机会话记录（近 7/30 天用量 + 全量模型分布）',
-            { t: '余额走只读接口 billing/meter/get-user-resource-summary，由 wb-balance.py 复用签到脚本鉴权；不签到、不领奖', cls: 'sub' },
-            { t: 'Agent 运行状态借鉴 codex-eink 的 WAL 活跃检测，简化为最近 180 秒 mtime 判定', cls: 'sub' },
-            { t: '口径提醒：Trae 的 total_balance 是剩余积分，usage_summary 是套餐用量，两者不是同一口径', cls: 'sub' }
-          ], links: [
-            { text: '打开 codex-eink 状态页', url: 'http://127.0.0.1:8090/' }
-          ] },
-          { title: '实时刷新', lines: [
-            '默认展示打包时的快照，离线也能看；快照里的 WorkBuddy 余额已是打包那一刻的实时值。',
-            '点上方「实时刷新」会并行请求 8090 的四个端点，一次更新三个 Agent、实时余额、用量与模型分布。',
-            { t: '服务端已开启 CORS（含 Chromium 私有网络预检头），刷新会真·实时查询余额；查询失败自动回落到签到日志。', cls: 'sub' },
-            { t: '签到明细仍来自日志（每 4 小时 / 每次登录刷新），日志时间与余额时间分别标注在卡片上。', cls: 'sub' },
-            { t: '用量模块支持「近 7 天 / 近 30 天」切换；点「重新采集」会强制重扫本机会话记录（/usage?refresh=1）。', cls: 'sub' }
-          ] }
-        ]},
-        { kind: 'footnote', text: '要更新数据：改完配置跑 ./build.sh 看浏览器效果，再跑 ./build.sh --app 重新打包；脚本会自动重跑 sync-live.py 并把最新数据编进 app。' }
       ]
     },
 
@@ -244,8 +225,37 @@ window.WB_CONFIG = {
     },
 
     {
+      id: 'accounts',
+      blocks: [{ kind: 'accounts' }]
+    },
+
+    {
       id: 'about',
       blocks: [
+        { kind: 'footnote', text: '真实数据 · 三个 Agent 的额度与运行状态，加上跨所有模型的近 7 天用量与模型分布；由 build.sh 打包时从本机会话记录汇总。' },
+        { kind: 'usage-notes' },
+        { kind: 'cards', cols: 2, cards: [
+          { title: '数据来源', lines: [
+            { t: 'codex-eink 本机服务 · 127.0.0.1:8090', cls: 'mono' },
+            'page=0 → Codex：chatgpt.com/backend-api/wham/usage',
+            'page=1 → Trae：api.trae.cn/.../ide_user_ent_usage',
+            '/workbuddy?live=1 → WorkBuddy：签到日志 + 只读余额接口',
+            '/usage → 跨所有模型：wb-usage.py 扫描本机会话记录（近 7/30 天用量 + 全量模型分布）',
+            { t: '余额走只读接口 billing/meter/get-user-resource-summary，由 wb-balance.py 复用签到脚本鉴权；不签到、不领奖', cls: 'sub' },
+            { t: 'Agent 运行状态借鉴 codex-eink 的 WAL 活跃检测，简化为最近 180 秒 mtime 判定', cls: 'sub' },
+            { t: '口径提醒：Trae 的 total_balance 是剩余积分，usage_summary 是套餐用量，两者不是同一口径', cls: 'sub' }
+          ], links: [
+            { text: '打开 codex-eink 状态页', url: 'http://127.0.0.1:8090/' }
+          ] },
+          { title: '实时刷新', lines: [
+            '默认展示打包时的快照，离线也能看；快照里的 WorkBuddy 余额已是打包那一刻的实时值。',
+            '点仪表盘「刷新」会并行请求 8090 的四个端点，一次更新三个 Agent、实时余额、用量与模型分布。',
+            { t: '服务端已开启 CORS（含 Chromium 私有网络预检头），刷新会真·实时查询余额；查询失败自动回落到签到日志。', cls: 'sub' },
+            { t: '签到明细仍来自日志（每 4 小时 / 每次登录刷新），日志时间与余额时间分别标注在卡片上。', cls: 'sub' },
+            { t: '用量模块支持「近 7 天 / 近 30 天」切换；点「重新采集」会强制重扫本机会话记录（/usage?refresh=1）。', cls: 'sub' }
+          ] }
+        ]},
+        { kind: 'footnote', text: '要更新数据：改完配置跑 ./build.sh 看浏览器效果，再跑 ./build.sh --app 重新打包；脚本会自动重跑 sync-live.py 并把最新数据编进 app。' },
         { kind: 'cards', cols: 2, cards: [
           { title: '当前是什么', kv: [
             { k: '形态',     v: '本地单文件网页 + macOS 桌面壳' },
@@ -256,8 +266,8 @@ window.WB_CONFIG = {
             { k: '真实数据', v: '签到日志 + 8090 + 会话记录', badge: 'ok' }
           ], note: '双击 Workbench.app 即可打开无地址栏窗口；也可用浏览器直接打开 index.html。' },
           { title: '桌面壳与下一步', lines: [
-            '当前 .app 由 Pake（Tauri）打包，使用系统 WebView，无地址栏、离线可用。',
-            { t: '内容来自 config.js；要自动读取本地日志、加菜单栏 / 托盘、开机自启，需要自定义 Tauri 工程。', cls: 'sub' },
+            '当前 .app 使用 macOS 的系统 WebView，无地址栏、离线可用。',
+            { t: '账号管理通过桌面端访问系统钥匙串，凭证由本机保管。', cls: 'sub' },
             { t: '改完 config.js 后需重新打包，改动才会进入 .app。', cls: 'sub' },
             { t: 'AI 工作台与任务看板已可本地交互，数据不出本机', badge: 'ok' }
           ] }
@@ -266,7 +276,7 @@ window.WB_CONFIG = {
           { title: '关于「复刻网上那个工作台」', lines: [
             '这一版把几种常见形态做成了可用的本地工作区：签到控制台与 AI 仪表盘读本机真实数据；AI 工作台、任务看板、个人起始页可离线交互，内容只存本机浏览器。',
             { t: '如果你指的是某个具体产品，把名字、链接或截图发我，我按它的布局、配色和交互单独做一版；也可以把某一版深化成最终形态。', cls: 'sub' },
-            { t: 'AI 仪表盘的额度、用量与模型分布来自本机 8090 服务与会话记录；其余页面的会话、任务、焦点都是你在本机录入的内容，不涉及任何真实账号数据。', cls: 'sub' }
+            { t: 'AI 仪表盘的额度、用量与模型分布来自本机 8090 服务与会话记录；会话、任务、焦点由你在本机录入。', cls: 'sub' }
           ] }
         ]}
       ]

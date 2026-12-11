@@ -1,7 +1,7 @@
 # WorkBuddy 工作台 · workbuddy-workbench
 
-纯本地、配置驱动的个人工作台：一个 HTML 页面 + macOS 桌面壳（Pake/Tauri）。
-不需要服务器、账号、登录；除主动查询本机额度接口外不联网。仅供自己使用。
+配置驱动的个人工作台，包含本地 HTML 页面和 macOS 桌面应用。
+工作台本身无需注册或登录。实时额度和手动签到使用本机服务。
 
 ## 页面
 
@@ -12,12 +12,22 @@
 | AI 工作台 / Harness | 会话列表（切换 / 新建 / 重命名 / 删除）+ 对话区 + 插件与专家；输入框可离线试发消息，消息可一键派工 |
 | Agent 任务看板 | 待派工 / 进行中 / 待验收三列；新增、推进 / 退回、拖拽、删除任务，计数与仪表盘联动 |
 | 个人起始页 | 焦点、待办、日程（焦点与勾选存本机） |
-| 关于与复刻 | 形态、真实数据来源与隐私说明 |
+| 账号管理 | 在桌面端管理登录账号、密码和 TOTP，网页版验证器使用独立窗口 |
+| 关于与复刻 | 数据来源与统计口径、刷新说明、桌面端与隐私说明 |
 
 AI 仪表盘的两个重点模块都是真实数据，且**统计所有来源的模型，不只 WorkBuddy**：
 
 - **近 7 天用量**：按天的模型请求数，按来源堆叠；可切 7 / 30 天，没有记录的天就是 0，不补插值。
 - **模型分布**：全量可读历史里出现过的所有模型（WorkBuddy 的「均衡 / 极致」、Codex 的 `gpt-6.x` / `codex-auto-review` 等），按请求次数占比，并标注所属 Agent。
+
+## 账号管理
+
+桌面端的「其他 → 账号管理」使用 macOS 系统验证解锁。每个账号的登录名、密码和 2FA 设置作为一条记录保存在钥匙串，五分钟后自动锁定，离开账号管理页也会锁定。
+
+- 密码留空时可保留原值。在编辑页可明确清除已保存的密码或移除 2FA。
+- 2FA 支持 Base32 设置密钥、`otpauth://totp/` 链接和二维码图片。验证码按账户的周期在本机计算，可查看倒计时和复制。
+- 「网页版验证器」单独打开 BaseToolbox 的 HTTPS 页面。该窗口与账号库隔离，无钥匙串接口。
+- 在浏览器直接打开 `index.html` 仍可预览和使用原有网页功能。账号库使用 `Workbench.app`。
 
 ## 本地工作区（可交互，不是 demo）
 
@@ -34,7 +44,7 @@ AI 工作台、任务看板、个人起始页都是能实际录入内容的本�
 
 - macOS + Python 3.10+（脚本默认 `/usr/local/bin/python3`）
 - `zstd`：读取 Codex 的 `.jsonl.zst` 会话归档（`brew install zstd`）
-- 仅打包桌面壳时：Node/npm + `pake-cli`
+- 桌面应用：macOS 11 及以上，打包需要 Xcode Command Line Tools
 - 可选数据源：本机 `codex-eink` 的 8090 服务、`88lin/workbuddy-auto-signin` 签到脚本
 
 ```bash
@@ -45,9 +55,11 @@ cp live.example.js live.js       # 脱敏示例数据；跑 ./build.sh 会用本
 open index.html                  # 浏览器直接预览（config.js 是外链，改完刷新即可）
 ./build.sh --app                 # 重新打包 Workbench.app 并安装到 ~/Applications
 ./build.sh --app --open          # 打包后直接打开
+./build.sh --app --no-install    # 只生成项目目录里的 Workbench.app
 ```
 
-`index.html` 与 `config.js` 可以直接用浏览器打开；`dist/index.html` 是把数据内联后的自包含版本，供 Pake 打包使用。
+`index.html` 可直接用浏览器打开。`dist/index.html` 是内联了数据和前端脚本的自包含版本，供桌面应用加载。桌面应用沿用原来的 Bundle ID 和 WebView 页面源。
+如只需要重新打包已有快照，可在命令前加 `WORKBENCH_USE_EXISTING_SNAPSHOT=1`。
 
 ## 文件说明
 
@@ -55,19 +67,21 @@ open index.html                  # 浏览器直接预览（config.js 是外链�
 | --- | --- |
 | `index.html` | 通用渲染器：菜单、视图、卡片、图表、实时刷新，以及会话 / 任务看板的本地状态与交互 |
 | `config.js` | **唯一配置源**：菜单、视图、指标、卡片、文案都在这里 |
+| `account-vault.js` | 账号管理界面及桌面消息接口 |
+| `desktop/` | macOS WebView、钥匙串与 TOTP 实现 |
 | `live.example.js` | 脱敏示例数据快照，clone 后复制成 `live.js` |
 | `live.js` | `sync-live.py` 生成的本机真实数据（不提交） |
 | `sync-live.py` | 汇总 8090 服务、签到日志、只读余额、WAL 活跃状态、模型用量 |
 | `wb-balance.py` | 只读查询 WorkBuddy 实时积分余额（复用签到脚本鉴权，绝不签到 / 领奖） |
 | `wb-usage.py` | 扫描本机会话记录，产出 `usage.json`（不提交） |
-| `build.sh` | 同步数据 → 内联生成 `dist/` → 可选 Pake 打包并安装 |
+| `build.sh` | 同步数据 → 内联生成 `dist/` → 可选编译打包并安装 |
 | `make-icon.py` / `workbench.icns` | 桌面图标，脚本可重新生成 |
 | `dist/` | 构建产物（不提交） |
 
 ## 改配置
 
 `config.js` 里 `window.WB_CONFIG` 是唯一配置源。支持的块类型：
-`metrics` / `cards` / `agents` / `usage` / `chat` / `board` / `footnote`。
+`metrics` / `cards` / `agents` / `usage` / `usage-notes` / `chat` / `board` / `signin` / `accounts` / `footnote`。
 
 - 加视图：在 `navGroups` 加菜单项，在 `views` 加一段 `blocks`
 - 加减指标 / 卡片 / 文案：直接改对应 block
@@ -94,7 +108,7 @@ open index.html                  # 浏览器直接预览（config.js 是外链�
 - **Trae CN 会话明细存于加密数据库，无法按模型统计**，页面如实标注、不计入模型分布；其额度看上方 Trae 卡片
 - 各平台积分口径不同，不跨平台相加
 
-页面默认展示打包时的快照（离线可用），点「实时刷新」并行请求四个端点；用量模块另有「重新采集」按钮强制重扫本机会话记录。刷新后任务看板顶部的「活跃 Agent」也会跟着 `WB_LIVE.agents` 同步。
+页面默认展示打包时的快照（离线可用），点仪表盘「刷新」并行请求四个端点；用量模块另有「重新采集」按钮强制重扫本机会话记录。刷新后任务看板顶部的「活跃 Agent」也会跟着 `WB_LIVE.agents` 同步。
 
 **手动签到按钮**不是演示交互：前端 fetch 本机 8090 的 `/signin?run=1`，服务端用与 `workbuddy-auto-signin.plist` 相同的环境变量（`SSL_CERT_FILE`、`PYTHONIOENCODING`、工作目录）执行 `signin.py auto`，并把 stdout 的 JSON 行追加回 `/tmp/workbuddy-auto-signin.out`，再返回最新日志供页面更新指标。安全约束：仅 `127.0.0.1` / `::1` 可调用（其它地址 403）、`?run=1` 才执行、服务端带并发锁与 480s 超时；脚本自身幂等，今日已签返回 `ALREADY`。执行需要 8090 服务在线——纯静态 HTML 无法直接运行本地脚本。
 
@@ -118,7 +132,7 @@ git push
 ## 排错
 
 - 页面显示「暂无数据」：跑 `./build.sh` 生成 `live.js`；或先 `cp live.example.js live.js`
-- 实时刷新失败：确认 8090 服务在运行且带 CORS 头；离线时自动显示打包快照
+- 刷新失败：确认 8090 服务在运行且带 CORS 头；离线时自动显示打包快照
 - 点「立即执行签到」提示无法连接：按钮依赖 8090 服务，用 `launchctl kickstart -k gui/501/com.jue.codex-eink` 重启后再试；端点仅本机回环可调
 - 打包后还是旧内容：`config.js` 改动必须 `./build.sh --app` 重新打包
 - 找不到 zstd：`brew install zstd`；缺它只会让 Codex 归档模型名不可用，用量仍按 turn 统计

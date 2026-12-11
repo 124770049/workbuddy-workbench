@@ -162,6 +162,21 @@ a:hover{text-decoration:underline}
 .signinbox .btn{min-width:150px}
 .signinbox .stamp{font-size:12px;color:var(--sub)}
 #signinHint{min-height:18px}
+.vault-layout{display:grid;grid-template-columns:minmax(160px,.65fr) minmax(0,1.35fr);gap:14px}
+.vault-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.vault-header h3{margin:0}
+.vault-option{display:block;width:100%;margin-bottom:4px;text-align:left;border:0;border-radius:8px;padding:8px 10px;background:transparent;overflow-wrap:anywhere;cursor:pointer}
+.vault-option.active,.vault-option:hover{background:var(--accent-soft);color:var(--accent)}
+.vault-option small{display:block;color:var(--sub);font-size:12px}
+.vault-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px}
+.vault-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.vault-fields label{display:grid;gap:4px;font-size:13px}
+.vault-fields label.row{display:flex}
+.vault-fields .input{min-width:0}
+.vault-code{font-variant-numeric:tabular-nums;letter-spacing:.09em}
+.vault-account-text{overflow-wrap:anywhere}
+.vault-panel [hidden]{display:none!important}
+@media(max-width:760px){.vault-layout,.vault-fields{grid-template-columns:1fr}}
 @media(max-width:1000px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3,.g2,.board,.chat,.upanel{grid-template-columns:repeat(2,minmax(0,1fr))}.chat .pane:last-child{grid-column:span 2}.upanel{grid-template-columns:1fr}.umodel .un{flex-basis:110px;width:110px}}
 </style>
 </head>
@@ -179,6 +194,7 @@ a:hover{text-decoration:underline}
 </div>
 <script src="live.js"></script>
 <script src="config.js"></script>
+<script src="account-vault.js"></script>
 <script>
 (function(){
   var C = window.WB_CONFIG;
@@ -324,7 +340,7 @@ a:hover{text-decoration:underline}
     var node = el('div', 'liveblock');
     var bar = el('div', 'agentbar');
     var stamp = el('span', 'stamp'); stamp.id = 'liveStamp';
-    var btn = el('button', 'btn', '实时刷新'); btn.id = 'liveRefresh';
+    var btn = el('button', 'btn', '刷新'); btn.id = 'liveRefresh';
     var hint = el('span', 'stamp'); hint.id = 'liveHint';
     bar.appendChild(stamp); bar.appendChild(btn); bar.appendChild(hint);
     node.appendChild(bar);
@@ -358,7 +374,7 @@ a:hover{text-decoration:underline}
         sum = node.querySelector('#usageSummary'),
         chart = node.querySelector('#usageChart'),
         models = node.querySelector('#usageModels'),
-        notes = node.querySelector('#usageNotes'),
+        notes = node._usageNotes,
         title = node.querySelector('#usageChartTitle');
     sum.textContent = ''; chart.textContent = ''; models.textContent = ''; notes.textContent = '';
     if(!U || !U.daily){
@@ -450,9 +466,10 @@ a:hover{text-decoration:underline}
     var ml = el('div'); ml.id = 'usageModels'; c2.appendChild(ml);
     c2.appendChild(el('p', 'note', '统计所有可读来源里出现过的全部模型，按请求次数占比；右侧标签是所属 Agent。'));
     panel.appendChild(c1); panel.appendChild(c2); node.appendChild(panel);
-    var c3 = el('div', 'card'); c3.style.marginTop = '14px';
+    var c3 = el('div', 'card usage-notes-card'); c3.style.marginBottom = '14px';
     c3.appendChild(el('h3', null, '数据来源与口径'));
     var nt = el('div'); nt.id = 'usageNotes'; c3.appendChild(nt);
+    node._usageNotes = nt;
     node.appendChild(c3);
     node._paint = function(U){ paintUsage(node, U); };
     paintUsage(node, window.WB_LIVE && window.WB_LIVE.usage);
@@ -838,6 +855,10 @@ a:hover{text-decoration:underline}
       node = renderAgentsBlock(b);
     } else if(b.kind === 'usage'){
       node = renderUsageBlock(b);
+    } else if(b.kind === 'usage-notes'){
+      node = el('div', 'usage-notes-position');
+    } else if(b.kind === 'accounts'){
+      node = window.WB_ACCOUNTS.create();
     } else if(b.kind === 'signin'){
       node = renderSigninBlock(b);
     } else if(b.kind === 'footnote'){
@@ -870,6 +891,9 @@ a:hover{text-decoration:underline}
     (v.blocks || []).forEach(function(b){ sec.appendChild(renderBlock(b)); });
     viewsBox.appendChild(sec);
   });
+  var renderedUsageNotes = viewsBox.querySelector('.usage-notes-card');
+  var usageNotesPosition = viewsBox.querySelector('.usage-notes-position');
+  if(renderedUsageNotes && usageNotesPosition) usageNotesPosition.replaceWith(renderedUsageNotes);
 
   function show(name){
     var meta = navIndex[name];
@@ -878,6 +902,7 @@ a:hover{text-decoration:underline}
     document.querySelectorAll('.nav').forEach(function(n){ n.classList.toggle('active', n.dataset.view === name); });
     document.getElementById('pageTitle').textContent = meta.title;
     document.getElementById('pageDesc').textContent = meta.desc;
+    if(name !== 'accounts') window.WB_ACCOUNTS.lock();
     try{ localStorage.setItem('wb-view', name); }catch(e){}
   }
 
