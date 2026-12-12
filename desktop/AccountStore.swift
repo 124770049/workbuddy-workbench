@@ -121,37 +121,3 @@ struct AccountStore {
         guard status == errSecSuccess else { throw VaultError.keychain(status) }
     }
 }
-
-// The authenticated account session lives in memory and is discarded on lock.
-// Only explicit edits need to write back to Keychain during the session.
-final class UnlockedAccounts {
-    private let store: AccountStore
-    private var entries: [UUID: AccountEntry]
-
-    init(store: AccountStore) throws {
-        self.store = store
-        let entries = try store.list()
-        self.entries = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    }
-
-    var summaries: [[String: Any]] {
-        entries.values
-            .sorted { ($0.name + $0.username).localizedStandardCompare($1.name + $1.username) == .orderedAscending }
-            .map(\.summary)
-    }
-
-    func entry(_ id: UUID) throws -> AccountEntry {
-        guard let entry = entries[id] else { throw VaultError.changed }
-        return entry
-    }
-
-    func save(_ entry: AccountEntry, replacing revision: UUID?) throws {
-        try store.save(entry, replacing: revision)
-        entries[entry.id] = entry
-    }
-
-    func delete(_ id: UUID, revision: UUID) throws {
-        try store.delete(id, revision: revision)
-        entries.removeValue(forKey: id)
-    }
-}

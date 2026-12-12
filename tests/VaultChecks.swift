@@ -12,7 +12,7 @@ struct VaultChecks {
             print("TOTP RFC 6238 公开向量、周期边界和设置校验通过。")
             if CommandLine.arguments.contains("--keychain") {
                 try checkKeychain()
-                print("隔离服务的钥匙串增删改、版本保护和解锁会话验证通过。")
+                print("隔离服务的钥匙串新增、读取、并发版本保护和删除通过。")
             }
         } catch {
             print(error)
@@ -71,11 +71,9 @@ struct VaultChecks {
         try expect(persisted.status == nil, "旧账号应允许缺少状态")
         try expect(persisted.password == first.password && persisted.totp?.secret == totp.secret, "钥匙串保存结果不一致")
         try expect(persisted.summary["password"] == nil && persisted.summary["totp"] == nil, "账号摘要包含凭证")
-        let session = try UnlockedAccounts(store: store)
         let changed = AccountEntry(id: first.id, revision: UUID(), name: "Updated", username: first.username,
                                    password: nil, totp: nil, status: "封禁")
-        try stage("update") { try session.save(changed, replacing: first.revision) }
-        try expect(try session.entry(first.id).status == "封禁", "会话没有反映保存的状态")
+        try stage("update") { try store.save(changed, replacing: first.revision) }
         do {
             try store.save(first, replacing: first.revision)
             throw CheckFailure(message: "旧版本可以覆盖已更新账号")
@@ -83,10 +81,7 @@ struct VaultChecks {
         let items = try stage("list") { try store.list() }
         try expect(items.first?.status == "封禁" && items.first?.summary["status"] as? String == "封禁", "状态未正确保存或展示")
         try expect(items.count == 1 && items[0].revision == changed.revision && items[0].password == nil, "账号更新结果不一致")
-        let unlocked = try UnlockedAccounts(store: store)
-        try stage("delete") { try session.delete(changed.id, revision: changed.revision) }
-        try expect(session.summaries.isEmpty, "删除后仍在会话列表中")
-        try expect(try unlocked.entry(changed.id).status == "封禁", "会话读取不应再次访问钥匙串")
+        try stage("delete") { try store.delete(changed.id, revision: changed.revision) }
         let remaining = try store.list()
         try expect(remaining.isEmpty, "账号删除后仍可读到")
     }
