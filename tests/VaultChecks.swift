@@ -12,7 +12,8 @@ struct VaultChecks {
             print("TOTP RFC 6238 公开向量、周期边界和设置校验通过。")
             if CommandLine.arguments.contains("--keychain") {
                 try checkKeychain()
-                print("隔离服务的钥匙串新增、读取、并发版本保护和删除通过。")
+                try checkUntrustedKeychainItem()
+                print("隔离钥匙串的增删改、未授权项静默读取和会话缓存通过。")
             }
         } catch {
             print(error)
@@ -59,8 +60,8 @@ struct VaultChecks {
     private static func checkKeychain() throws {
         let store = AccountStore(service: "com.pake.a132c54.test.\(UUID().uuidString)")
         defer {
-            if let items = try? store.list() {
-                for item in items { try? store.delete(item.id, revision: item.revision) }
+            for id in (try? store.accountIDs()) ?? [] {
+                if let item = try? store.read(id) { try? store.delete(id, revision: item.revision) }
             }
         }
         let totp = try TOTP(setup: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
@@ -78,12 +79,47 @@ struct VaultChecks {
             try store.save(first, replacing: first.revision)
             throw CheckFailure(message: "旧版本可以覆盖已更新账号")
         } catch VaultError.changed {}
-        let items = try stage("list") { try store.list() }
-        try expect(items.first?.status == "封禁" && items.first?.summary["status"] as? String == "封禁", "状态未正确保存或展示")
-        try expect(items.count == 1 && items[0].revision == changed.revision && items[0].password == nil, "账号更新结果不一致")
+        let session = UnlockedAccounts(store: store)
+        let summaries = try stage("list") { try session.summaries() }
+        let item = try session.entry(first.id)
+        try expect(item.status == "封禁" && summaries.first?["status"] as? String == "封禁", "状态未正确保存或展示")
+        try expect(summaries.count == 1 && item.revision == changed.revision && item.password == nil, "账号更新结果不一致")
         try stage("delete") { try store.delete(changed.id, revision: changed.revision) }
-        let remaining = try store.list()
+        try expect(try session.entry(first.id).revision == changed.revision, "解锁会话的读取不应重新访问钥匙串")
+        let remaining = try session.summaries()
         try expect(remaining.isEmpty, "账号删除后仍可读到")
+    }
+
+    private static func checkUntrustedKeychainItem() throws {
+        let store = AccountStore(service: "com.pake.a132c54.test.\(UUID().uuidString)")
+        let id = UUID()
+        let entry = AccountEntry(id: id, revision: UUID(), name: "Untrusted fixture", username: "test@example.invalid",
+                                 password: "fixture-value", totp: nil)
+        let data = try JSONEncoder().encode(entry)
+        let args = ["-s", store.service, "-a", id.uuidString]
+        try security(["add-generic-password"] + args + ["-w", String(decoding: data, as: UTF8.self),
+                                                       "-T", "", "-T", "/usr/bin/true"])
+        defer { try? security(["delete-generic-password"] + args) }
+        let session = UnlockedAccounts(store: store)
+        let summaries = try session.summaries()
+        try expect(summaries.count == 1 && summaries[0]["needsAuthorization"] as? Bool == true,
+                   "未经授权的旧记录应作为待授权项显示")
+        try expect(summaries[0]["username"] == nil && summaries[0]["password"] == nil,
+                   "待授权记录的摘要包含凭证")
+        do {
+            _ = try session.entry(id)
+            throw CheckFailure(message: "未授权的记录可通过会话读取")
+        } catch VaultError.authorizationRequired {}
+    }
+
+    private static func security(_ arguments: [String]) throws {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        task.arguments = arguments
+        task.standardOutput = FileHandle.nullDevice
+        try task.run()
+        task.waitUntilExit()
+        try expect(task.terminationStatus == 0, "隔离测试的钥匙串操作失败（\(task.terminationStatus)）")
     }
 
     private static func expect(_ condition: Bool, _ message: String) throws {

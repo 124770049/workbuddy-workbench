@@ -31,27 +31,33 @@
             <h3 data-account-name></h3>
             <button type="button" class="btn" data-operation="edit">编辑</button>
           </div>
-          <div class="kv"><span>登录账号</span><span class="vault-account-text" data-username></span></div>
-          <div class="kv"><span>状态</span><span class="vault-account-text" data-account-status></span></div>
-          <div class="kv"><span>密码</span><span class="vault-account-text" data-password></span></div>
-          <div class="kv"><span>2FA</span><span class="badge" data-totp></span></div>
-          <div class="kv" data-code-row hidden>
-            <span>当前验证码</span>
-            <strong class="vault-code" data-code></strong>
-            <span class="sub" data-countdown></span>
+          <div data-keychain-permission hidden>
+            <p class="note">macOS 尚未授权当前版本访问这条记录。点击下方按钮，在系统窗口中授权。</p>
+            <button type="button" class="btn primary" data-operation="authorizeAccount">授权访问</button>
           </div>
-          <div class="vault-actions">
-            <button type="button" class="btn" data-operation="copyUsername">复制账号</button>
-            <button type="button" class="btn" data-operation="revealPassword" aria-pressed="false">显示密码</button>
-            <button type="button" class="btn" data-operation="copyPassword">复制密码</button>
-            <button type="button" class="btn primary" data-operation="code">显示验证码</button>
-            <button type="button" class="btn" data-operation="copyCode">复制验证码</button>
-            <button type="button" class="btn" data-operation="remove">删除账号</button>
-          </div>
-          <div class="vault-actions" data-delete-confirmation hidden>
-            <span>删除此账号的登录信息和 2FA 设置？</span>
-            <button type="button" class="btn" data-operation="cancelDelete">取消</button>
-            <button type="button" class="btn primary" data-operation="delete">确认删除</button>
+          <div data-authorized>
+            <div class="kv"><span>登录账号</span><span class="vault-account-text" data-username></span></div>
+            <div class="kv"><span>状态</span><span class="vault-account-text" data-account-status></span></div>
+            <div class="kv"><span>密码</span><span class="vault-account-text" data-password></span></div>
+            <div class="kv"><span>2FA</span><span class="badge" data-totp></span></div>
+            <div class="kv" data-code-row hidden>
+              <span>当前验证码</span>
+              <strong class="vault-code" data-code></strong>
+              <span class="sub" data-countdown></span>
+            </div>
+            <div class="vault-actions">
+              <button type="button" class="btn" data-operation="copyUsername">复制账号</button>
+              <button type="button" class="btn" data-operation="revealPassword" aria-pressed="false">显示密码</button>
+              <button type="button" class="btn" data-operation="copyPassword">复制密码</button>
+              <button type="button" class="btn primary" data-operation="code">显示验证码</button>
+              <button type="button" class="btn" data-operation="copyCode">复制验证码</button>
+              <button type="button" class="btn" data-operation="remove">删除账号</button>
+            </div>
+            <div class="vault-actions" data-delete-confirmation hidden>
+              <span>删除此账号的登录信息和 2FA 设置？</span>
+              <button type="button" class="btn" data-operation="cancelDelete">取消</button>
+              <button type="button" class="btn primary" data-operation="delete">确认删除</button>
+            </div>
           </div>
         </section>
       </div>
@@ -201,8 +207,12 @@
         button.classList.toggle('active', Boolean(selected));
       });
       if (!account) return;
+      var needsAuthorization = account.needsAuthorization === true;
       get('[data-account-name]').textContent = account.name;
-      get('[data-username]').textContent = account.username;
+      get('[data-keychain-permission]').hidden = !needsAuthorization;
+      get('[data-authorized]').hidden = needsAuthorization;
+      operation('edit').hidden = needsAuthorization;
+      get('[data-username]').textContent = account.username || '';
       get('[data-account-status]').textContent = account.status || '未填写';
       get('[data-totp]').textContent = account.hasTOTP ? '已配置 · 本机生成' : '未配置';
       operation('revealPassword').hidden = !account.hasPassword;
@@ -229,11 +239,20 @@
         var name = document.createElement('strong');
         name.textContent = account.name;
         var username = document.createElement('small');
-        username.textContent = account.status ? account.username + ' · ' + account.status : account.username;
+        username.textContent = account.needsAuthorization ? '需授权读取' :
+          (account.status ? account.username + ' · ' + account.status : account.username);
         button.append(name, username);
         list.appendChild(button);
       });
       select(accounts.find(function (item) { return item.id === preferred; }) || accounts[0]);
+    }
+
+    function upsert(account) {
+      var updated = accounts.filter(function (item) { return item.id !== account.id; }).concat(account);
+      updated.sort(function (a, b) {
+        return Number(Boolean(a.needsAuthorization)) - Number(Boolean(b.needsAuthorization)) || a.name.localeCompare(b.name);
+      });
+      updateList(updated, account.id);
     }
 
     function openEditor(account) {
@@ -305,10 +324,8 @@
       };
       if (editing) { payload.id = editing.id; payload.revision = editing.revision; }
       run('save', payload, function (saved) {
-        var updated = accounts.filter(function (item) { return item.id !== saved.id; }).concat(saved);
-        updated.sort(function (a, b) { return a.name.localeCompare(b.name); });
         closeEditor();
-        updateList(updated, saved.id);
+        upsert(saved);
         feedback('账号已保存到钥匙串。');
       });
     });
@@ -344,6 +361,11 @@
       if (!expiresAt) return;
       if (button.dataset.account) {
         select(accounts.find(function (item) { return item.id === button.dataset.account; }));
+      } else if (action === 'authorizeAccount' && current && current.needsAuthorization) {
+        run(action, { id: current.id }, function (authorized) {
+          upsert(authorized);
+          feedback('当前解锁期间可查看这个账号。');
+        });
       } else if (action === 'new' || action === 'edit') {
         openEditor(action === 'edit' ? current : null);
       } else if (action === 'cancel') {
