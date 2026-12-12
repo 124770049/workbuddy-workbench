@@ -11,12 +11,14 @@
  *                         顶部真实汇总指标 + 每个 Agent 一张额度卡片
  *   usage    跨 Agent 用量/模型分布 { title } —— 由 window.WB_LIVE.usage 驱动，
  *                         近 7/30 天用量柱状图 + 全量历史模型分布 + 来源口径
- *   chat     本地会话工作台 { sessions, pills, messages, capabilities, note }
- *                 会话可切换 / 新建 / 重命名 / 删除；输入框可离线试发消息；
- *                 自己发的消息可一键「派工」到任务看板；全部存 localStorage
+ *   workspace 本地办公工作台 { modes, chips, sessions, messages, capabilities, note }
+ *                 会话可切换 / 新建 / 重命名 / 删除；回答优先调用 8090 的 /chat，
+ *                 不可用时回落到本机模板；待办提议可一键加入看板
  *   board    本地任务看板 { cols:[{title,tickets}], add:true }
- *                 待派工 / 进行中 / 待验收三列，可新增、推进 / 退回、拖拽、删除；
- *                 列计数与顶部 metrics 联动，数据存 localStorage
+ *                 待办 / 进行中 / 待验收 / 已完成四列，可拖拽、筛选、详情抽屉；
+ *                 支持自然语言新增（日期 / 时间 / 优先级 / 负责人 / 标签）
+ *   automation 自动化与复盘 { rules:[{name,action,trigger,expr,enabled,desc,next}] }
+ *                 定时与事件规则、运行日志、近 7 天完成趋势
  *   signin   手动签到   { title } —— 调本机 8090 的 /signin?run=1，等价执行
  *                 signin.py auto；幂等（已签返回 ALREADY），执行后刷新指标
  *   accounts 桌面账号管理
@@ -37,9 +39,9 @@
  *   link : {text, url}
  *
  * 本地工作区说明：
- *   chat / board 的 sessions、messages、tickets 只是「首次打开时的初始种子」，
- *   之后以本机 localStorage（key: wb-workspace-v1）为准；改配置里的种子
- *   不会影响已有数据，可用看板下方「恢复初始」重置。
+ *   workspace / board / automation 的 sessions、messages、tickets、rules 只是
+ *   「首次打开时的初始种子」，之后以本机 localStorage（key: wb-workspace-v2）为准；
+ *   旧的 wb-workspace-v1 会在首次运行时自动迁移。
  * ------------------------------------------------------------
  */
 window.WB_CONFIG = {
@@ -63,10 +65,12 @@ window.WB_CONFIG = {
     {
       label: '本地工作区',
       items: [
-        { id: 'harness', label: 'AI 工作台', title: 'AI 工作台 / Harness',
-          desc: '可切换 / 新建会话，输入框离线试发消息，消息可一键派工到看板；右侧是插件与专家' },
-        { id: 'board', label: 'Agent 任务看板', title: '人与 Agent 任务看板',
-          desc: '待派工 / 进行中 / 待验收三列，可新增、推进、拖拽、删除任务' },
+        { id: 'harness', label: 'AI 工作台', title: 'AI 办公工作台',
+          desc: '会话、上下文、工具调用与产物一体；生成的待办可一键加入看板' },
+        { id: 'board', label: 'Agent 任务看板', title: '自动化任务看板',
+          desc: '待办 / 进行中 / 待验收 / 已完成四列，支持详情抽屉、筛选与自然语言新增' },
+        { id: 'automation', label: '自动化与复盘', title: '自动化与复盘',
+          desc: '定时与事件规则、运行日志，以及近 7 天完成情况' },
         { id: 'start', label: '个人起始页', title: '个人起始页',
           desc: '焦点、待办、日程与快捷入口；焦点与勾选状态保存在本机' }
       ]
@@ -133,29 +137,48 @@ window.WB_CONFIG = {
     {
       id: 'harness',
       blocks: [
-        { kind: 'footnote', text: '本地工作区 · 会话、消息与能力标记只保存在本机浏览器；输入框可离线试发，不调用任何模型；自己发的消息可一键派工到任务看板。' },
-        { kind: 'chat',
-          sessions: [
-            { text: '整理本周签到日志' },
-            { text: '工作台代码上传与打包' },
-            { text: 'AI 仪表盘口径核对', sub: true },
-            { text: '周报草稿', sub: true }
+        { kind: 'footnote', text: '本地工作区 · 会话与消息只保存在本机浏览器；回答优先调用 8090 的 /chat，不可用时自动回落到本机模板；待办提议可一键加入看板。' },
+        { kind: 'workspace',
+          modes: [
+            { id: 'auto',    label: '自动' },
+            { id: 'ask',     label: '问答' },
+            { id: 'extract', label: '提取待办' },
+            { id: 'doc',     label: '生成文档' },
+            { id: 'weekly',  label: '周报' }
           ],
-          pills: ['GitHub', '资料库', 'Agent Mail', '表格', '文档', 'codex-eink'],
+          chips: [
+            { mode: 'weekly',  label: '生成今日计划', prompt: '根据今天的任务和日程，生成今天的优先级计划。' },
+            { mode: 'extract', label: '提取待办',     prompt: '12-11 办公自动化评审纪要：请补充看板的筛选与搜索，尽快确认 /chat 接口字段；麻烦整理一份规则触发条件清单，周五前给出。' },
+            { mode: 'doc',     label: '总结文档',     prompt: '把《办公自动化方案 v1》总结成 5 条要点，并给出下一步建议。' },
+            { mode: 'weekly',  label: '写周报',       prompt: '生成本周周报，重点写办公自动化和任务看板。' }
+          ],
+          sessions: [
+            { text: '今日计划' },
+            { text: '周报草稿' },
+            { text: '签到异常排查' },
+            { text: '办公自动化设计' }
+          ],
           messages: [
-            { who: '本机工作区', text: '本地工作区已就绪：左侧可切换或新建会话，下方输入框可离线试发消息（不会调用模型）。自己发的消息点「派工」即可送到任务看板。' }
+            { role: 'user', text: '帮我看下今天要做什么，按优先级排一下。' },
+            { role: 'ai', blocks: [
+              { type: 'tool', name: '读取今日任务与日程', status: 'ok',
+                rows: [['未完成任务', '8 项'], ['今日到期', '4 项'], ['逾期任务', '1 项']] },
+              { type: 'text', text: '今天有 8 项待办，其中 4 项今天到期、1 项已逾期，另有 2 场会议。建议先处理逾期项，10:30 前完成 P0 评审，下午集中做需要连续时间的周报。下面是建议顺序：' },
+              { type: 'proposal', title: '建议加入今天的前三项', items: [
+                { title: '修复深信服 CA 证书续期', owner: '我', priority: 'P1', dueIn: 0, at: '09:30', tag: '逾期' },
+                { title: '评审办公自动化看板设计稿', owner: '我', priority: 'P0', dueIn: 0, at: '10:30', tag: '会议' },
+                { title: '生成周报草稿', owner: 'Agent', priority: 'P2', dueIn: 0, at: '17:00', tag: '文档' }
+              ]},
+              { type: 'text', text: '点「加入」即可进入待办列，截止时间与来源会话会自动带上。' }
+            ]}
           ],
           capabilities: [
-            { name: 'GitHub',         kind: '连接器',   state: '已连接',   on: true },
-            { name: '资料库',         kind: '连接器',   state: '可用',     on: true },
-            { name: 'Agent Mail',     kind: '连接器',   state: '可用',     on: true },
-            { name: 'codex-eink',     kind: '本机服务', state: ':8090',    on: true },
-            { name: '金融分析',       kind: '专家',     state: '内置',     on: false },
-            { name: '法律合规',       kind: '专家',     state: '内置',     on: false },
-            { name: '内容写作',       kind: '专家',     state: '内置',     on: false },
-            { name: '媒体工作助理',   kind: '专家',     state: '内置',     on: false }
+            { name: '本机 8090 服务', state: ':8090', on: true },
+            { name: '飞书',           state: '未接入', on: false },
+            { name: '文档目录',       state: '本机',   on: true },
+            { name: 'GitHub',         state: '已连接', on: true }
           ],
-          note: '点击切换本机标记，不改变连接器配置。'
+          note: '连接器状态只做展示；飞书接入前，「消息提取」用手动粘贴纪要。'
         }
       ]
     },
@@ -163,27 +186,48 @@ window.WB_CONFIG = {
     {
       id: 'board',
       blocks: [
-        { kind: 'footnote', text: '本地工作区 · 待派工 / 进行中 / 待验收；新增、推进、拖拽与删除都保存在本机浏览器；「活跃 Agent」取 AI 仪表盘的真实接入数。' },
-        { kind: 'metrics', cols: 4, items: [
-          { id: 'b-todo',   label: '待派工',    value: '—' },
-          { id: 'b-doing',  label: '进行中',    value: '—' },
-          { id: 'b-review', label: '待验收',    value: '—' },
-          { id: 'b-agents', label: '活跃 Agent', value: '—' }
-        ]},
+        { kind: 'footnote', text: '本地工作区 · 四列流转、详情抽屉、筛选与自然语言新增都保存在本机浏览器；逾期与今日到期按本机日期计算。' },
         { kind: 'board', add: true, cols: [
-          { title: '待派工', tickets: [
-            { text: '整理签到脚本的错误码表',        owner: '未定',      priority: '中', small: '来自：签到控制台' },
-            { text: '梳理 GitHub 两个仓库近 30 天提交', owner: '未定',    priority: '低', small: '来自：GitHub 连接器' },
-            { text: '写一份工作台选型结论',          owner: '我',        priority: '高', small: '来自：起始页待办' }
+          { title: '待办', tickets: [
+            { text: '修复深信服 CA 证书续期', desc: '签到脚本依赖 ca-bundle.pem，证书过期会导致校验失败。', owner: '我', priority: 'P1', dueIn: -1, at: '18:00', tags: ['安全', '运维'], source: '自动化',
+              subtasks: [{ t: '导出新的 ca-bundle.pem', done: true }, { t: '替换 signin 脚本证书', done: false }] },
+            { text: '把会议纪要提取成任务并派工', desc: '从 12-11 评审纪要中识别 3 条待办，确认后进入看板。', owner: 'Agent', priority: 'P1', dueIn: 0, at: '11:30', tags: ['AI', '会议'], source: '对话',
+              subtasks: [{ t: '读取纪要', done: true }, { t: '识别待办', done: true }, { t: '等待确认入板', done: false }] },
+            { text: '生成 12 月第二周周报草稿', desc: '汇总本周完成、逾期与自动化运行情况。', owner: 'Agent', priority: 'P2', dueIn: 0, at: '18:00', tags: ['汇报'], source: '自动化' }
           ]},
           { title: '进行中', tickets: [
-            { text: '修复深信服 CA 导致的证书校验失败', owner: 'Agent',   priority: '高', small: '已导出 ca-bundle.pem' },
-            { text: '配置每周自动更新检查',             owner: 'Agent',   priority: '中', small: '每周一 09:00' }
+            { text: '评审办公自动化看板设计稿', desc: '确认四列结构、详情抽屉与自动化规则范围。', owner: '我', priority: 'P0', dueIn: 0, at: '15:00', tags: ['产品'], source: '手动',
+              subtasks: [{ t: '看板四列与字段', done: true }, { t: '对话产物入板流程', done: true }, { t: '规则范围确认', done: false }] },
+            { text: '整理规则触发条件清单', desc: '覆盖定时、事件、治理三类规则，标注执行位置与失败策略。', owner: '我', priority: 'P2', dueIn: 2, at: '17:00', tags: ['自动化'], source: '对话' },
+            { text: '补跑 12-08 失败的签到记录', desc: '证书修复后手动补跑一次，确认返回 ALREADY。', owner: 'Agent', priority: 'P1', dueIn: 0, at: '20:00', tags: ['运维', '签到'], source: '自动化',
+              subtasks: [{ t: '修复证书', done: true }, { t: '手动补跑', done: false }] }
           ]},
           { title: '待验收', tickets: [
-            { text: 'launchd 定时任务上线',   owner: '我', priority: '高', small: '验收人：我 · 退出码 0' },
-            { text: '首次成长中心领奖 +300', owner: '我', priority: '低', small: '验收人：我 · 已确认' }
+            { text: '确认 /chat 接口字段与流式协议', desc: '对齐 delta / tool / proposal / doc 四类事件。', owner: '我', priority: 'P1', dueIn: 1, at: '12:00', tags: ['接口'], source: '对话' },
+            { text: '确认看板「待验收」的验收标准', desc: '谁验收、验收通过后是否自动归档。', owner: '我', priority: 'P2', dueIn: 1, at: '18:00', tags: ['产品'], source: '手动' }
+          ]},
+          { title: '已完成', tickets: [
+            { text: '清理 dist 备份目录', desc: '保留最近两份，其余归档。', owner: 'Agent', priority: 'P3', dueIn: -2, at: '16:00', tags: ['清理'], source: '手动', doneIn: -2 },
+            { text: '回复飞书：周五评审时间', desc: '确认 15:00–16:00，并同步会议室。', owner: '我', priority: 'P2', dueIn: -1, at: '10:00', tags: ['沟通'], source: '飞书', doneIn: -1 }
           ]}
+        ]}
+      ]
+    },
+
+    {
+      id: 'automation',
+      blocks: [
+        { kind: 'automation', rules: [
+          { id: 'r1', name: '每日 09:00 生成今日计划', action: 'daily-plan', trigger: 'cron', expr: '0 9 * * *', enabled: true,
+            desc: '汇总未完成任务与日程，生成今日优先级并推到工作台', next: '明天 09:00' },
+          { id: 'r2', name: '任务到期前 1 天提醒', action: 'due-remind', trigger: 'event', expr: 'task.due - 24h', enabled: true,
+            desc: '列出明天到期的任务，并在看板与运行日志里提示', next: '今天 18:00' },
+          { id: 'r3', name: '飞书消息提取待办', action: 'extract-messages', trigger: 'event', expr: 'message.received', enabled: true,
+            desc: '识别「请 / 麻烦 / 需要」句式；飞书未接入时跳过本次', next: '实时' },
+          { id: 'r4', name: '每周五 18:00 生成周报', action: 'weekly-report', trigger: 'cron', expr: '0 18 * * 5', enabled: true,
+            desc: '汇总本周完成 / 逾期 / 新增，生成周报草稿', next: '周五 18:00' },
+          { id: 'r5', name: '逾期任务自动升级', action: 'escalate', trigger: 'cron', expr: '0 10 * * *', enabled: false,
+            desc: '逾期任务 P2→P1、P1→P0，并写入运行日志', next: '每天 10:00' }
         ]}
       ]
     },
@@ -269,12 +313,12 @@ window.WB_CONFIG = {
             '当前 .app 使用 macOS 的系统 WebView，无地址栏、离线可用。',
             { t: '账号管理通过桌面端访问系统钥匙串，凭证由本机保管。', cls: 'sub' },
             { t: '改完 config.js 后需重新打包，改动才会进入 .app。', cls: 'sub' },
-            { t: 'AI 工作台与任务看板已可本地交互，数据不出本机', badge: 'ok' }
+            { t: 'AI 工作台、任务看板与自动化规则都可本地交互，数据不出本机', badge: 'ok' }
           ] }
         ]},
         { kind: 'cards', cols: 1, cards: [
           { title: '关于「复刻网上那个工作台」', lines: [
-            '这一版把几种常见形态做成了可用的本地工作区：签到控制台与 AI 仪表盘读本机真实数据；AI 工作台、任务看板、个人起始页可离线交互，内容只存本机浏览器。',
+            '这一版把几种常见形态做成了可用的本地工作区：签到控制台与 AI 仪表盘读本机真实数据；AI 工作台、任务看板、自动化与复盘可在本机交互，内容只存本机浏览器。',
             { t: '如果你指的是某个具体产品，把名字、链接或截图发我，我按它的布局、配色和交互单独做一版；也可以把某一版深化成最终形态。', cls: 'sub' },
             { t: 'AI 仪表盘的额度、用量与模型分布来自本机 8090 服务与会话记录；会话、任务、焦点由你在本机录入。', cls: 'sub' }
           ] }

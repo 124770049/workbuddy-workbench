@@ -1,0 +1,33 @@
+--- a/codex_eink.py
++++ b/codex_eink.py
+@@ -43,6 +43,7 @@
+ from pathlib import Path
+ 
+ from PIL import Image, ImageDraw, ImageFont
++from chat_endpoint import handle_chat
+ 
+ # ---------- 配置 ----------
+ WIDTH, HEIGHT = 400, 300
+@@ -695,6 +696,13 @@
+     def do_OPTIONS(self):
+         """跨域预检：Chromium Private Network Access 会先发 OPTIONS。"""
+         self._send(204, b"", "text/plain")
++
++    def do_POST(self):
++        """工作台对话：POST /chat，转发到 OpenAI 兼容接口（SSE）。"""
++        if urllib.parse.urlparse(self.path).path == "/chat":
++            handle_chat(self)
++            return
++        self._send(404, b"not found", "text/plain")
+ 
+     def do_GET(self):
+         parsed = urllib.parse.urlparse(self.path)
+@@ -763,7 +771,7 @@
+         # 允许本机工作台（tauri:// / file:// / http://127.0.0.1）跨域读取。
+         # Allow-Private-Network 用于通过 Chromium 的私有网络访问预检。
+         self.send_header("Access-Control-Allow-Origin", "*")
+-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
++        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+         self.send_header("Access-Control-Allow-Headers", "*")
+         self.send_header("Access-Control-Allow-Private-Network", "true")
+         self.send_header("Access-Control-Max-Age", "600")

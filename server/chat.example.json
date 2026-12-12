@@ -1,0 +1,8 @@
+{
+  "_hint": "复制到 ~/.workbuddy/chat.json 后填入真实值；_hint 字段会被忽略。",
+  "base_url": "https://api.deepseek.com/v1",
+  "model": "deepseek-chat",
+  "api_key": "sk-替换成你自己的Key",
+  "temperature": 0.3,
+  "timeout": 60
+}
