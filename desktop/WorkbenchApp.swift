@@ -7,7 +7,7 @@ import WebKit
 private let startURL = URL(string: "tauri://localhost/")!
 private let verifierURL = URL(string: "https://basetoolbox.com/zh/2fa/")!
 
-private func isWorkbenchURL(_ url: URL) -> Bool {
+func isWorkbenchURL(_ url: URL) -> Bool {
     url.scheme == startURL.scheme && url.host == startURL.host &&
         url.port == nil && url.user == nil && url.password == nil &&
         ["", "/", "/index.html"].contains(url.path)
@@ -53,6 +53,9 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
     private var authentication: LAContext?
     private var choosingImage = false
     private var generation = 0
+    private var expiryTimer: Timer?
+    // Access only on keychainQueue.
+    private var unlockedAccounts: UnlockedAccounts?
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler reply: @escaping Reply) {
@@ -91,9 +94,12 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
 
     func lock() {
         generation += 1
+        expiryTimer?.invalidate()
+        expiryTimer = nil
         expiresAt = nil
         authentication?.invalidate()
         authentication = nil
+        keychainQueue.async { self.unlockedAccounts = nil }
     }
 
     private func unlock(_ reply: @escaping Reply) {
@@ -119,7 +125,11 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
                     return
                 }
                 self.keychainQueue.async {
-                    let result = Result { try self.summaries() }
+                    let result = Result {
+                        let accounts = try UnlockedAccounts(store: self.store)
+                        self.unlockedAccounts = accounts
+                        return accounts.summaries
+                    }
                     DispatchQueue.main.async {
                         guard self.authentication === context else {
                             reply(nil, VaultError.locked.localizedDescription)
@@ -130,6 +140,9 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
                             let accounts = try result.get()
                             let expiresAt = Date().addingTimeInterval(300)
                             self.expiresAt = expiresAt
+                            self.expiryTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: false) { [weak self] _ in
+                                self?.lock()
+                            }
                             reply(["expiresAt": expiresAt.timeIntervalSince1970, "accounts": accounts], nil)
                         } catch {
                             self.lock()
@@ -148,16 +161,14 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    private func summaries() throws -> [[String: Any]] {
-        try store.list()
-            .sorted { ($0.name + $0.username).localizedStandardCompare($1.name + $1.username) == .orderedAscending }
-            .map(\.summary)
-    }
-
     private func performAsync(_ action: String, _ payload: [String: Any], _ reply: @escaping Reply) {
         let session = generation
+        let deadline = expiresAt
         keychainQueue.async {
-            let result = Result { try self.perform(action, payload) }
+            let result = Result {
+                guard let deadline, deadline > Date() else { throw VaultError.locked }
+                return try self.perform(action, payload)
+            }
             DispatchQueue.main.async {
                 do {
                     guard session == self.generation else { throw VaultError.locked }
@@ -177,16 +188,17 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     private func perform(_ action: String, _ payload: [String: Any]) throws -> ResultValue {
+        guard let accounts = unlockedAccounts else { throw VaultError.locked }
         switch action {
         case "list":
-            return .value(try summaries())
+            return .value(accounts.summaries)
         case "save":
-            return .value(try save(payload).summary)
+            return .value(try save(payload, in: accounts).summary)
         case "delete":
-            try store.delete(try uuid("id", in: payload), revision: try uuid("revision", in: payload))
+            try accounts.delete(try uuid("id", in: payload), revision: try uuid("revision", in: payload))
             return .value(true)
         case "copyUsername", "revealPassword", "copyPassword", "code", "copyCode":
-            let entry = try store.read(try uuid("id", in: payload))
+            let entry = try accounts.entry(try uuid("id", in: payload))
             if action == "copyUsername" {
                 return .clipboard(text: entry.username, expires: nil, response: true)
             }
@@ -207,7 +219,7 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    private func save(_ payload: [String: Any]) throws -> AccountEntry {
+    private func save(_ payload: [String: Any], in accounts: UnlockedAccounts) throws -> AccountEntry {
         let name = (payload["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let username = (payload["username"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let password = payload["password"] as? String ?? ""
@@ -216,7 +228,7 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
               password.utf8.count <= 4096 else { throw VaultError.invalidAccount }
         var previous: AccountEntry?
         if payload["id"] != nil {
-            let existing = try store.read(try uuid("id", in: payload))
+            let existing = try accounts.entry(try uuid("id", in: payload))
             guard existing.revision == (try uuid("revision", in: payload)) else { throw VaultError.changed }
             previous = existing
         }
@@ -228,7 +240,7 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
         if !setup.isEmpty { totp = try TOTP(setup: setup) }
         let entry = AccountEntry(id: previous?.id ?? UUID(), revision: UUID(), name: name, username: username,
                                  password: newPassword, totp: totp, status: try accountStatus(payload["status"], previous?.status))
-        try store.save(entry, replacing: previous?.revision)
+        try accounts.save(entry, replacing: previous?.revision)
         return entry
     }
 
@@ -309,9 +321,25 @@ private final class VaultBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
 }
 
+private final class WorkspaceClipboard: NSObject, WKScriptMessageHandlerWithReply {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler reply: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url, isWorkbenchURL(url),
+              let text = message.body as? String else {
+            reply(nil, "复制请求无效。")
+            return
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        if pasteboard.setString(text, forType: .string) { reply(true, nil) }
+        else { reply(nil, "复制失败。") }
+    }
+}
+
 @main
 private final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     private let vault = VaultBridge()
+    private let chat = ChatBridge()
     fileprivate var mainWindow: NSWindow?
     fileprivate var mainWebView: WKWebView?
 
@@ -339,6 +367,9 @@ private final class WorkbenchApp: NSObject, NSApplicationDelegate, WKNavigationD
         // Keep the previous app's origin alongside its bundle identifier so existing WebKit storage stays addressable.
         configuration.setURLSchemeHandler(WorkbenchPage(page: page), forURLScheme: startURL.scheme!)
         configuration.userContentController.addScriptMessageHandler(vault, contentWorld: .page, name: "workbenchVault")
+        configuration.userContentController.addScriptMessageHandler(chat, contentWorld: .page, name: "workbenchChat")
+        configuration.userContentController.addScriptMessageHandler(WorkspaceClipboard(), contentWorld: .page,
+                                                                    name: "workbenchClipboard")
         vault.app = self
         let webView = WKWebView(frame: .zero, configuration: configuration)
         let window = makeWindow(title: "Workbench", size: NSSize(width: 1280, height: 860), webView: webView)

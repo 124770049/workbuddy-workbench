@@ -6,15 +6,16 @@
        cp chat_endpoint.py ~/Code/codex-eink/chat_endpoint.py
   2. 应用补丁：
        cd ~/Code/codex-eink && patch -p1 < codex_eink_chat.patch
-  3. 复制配置并填 Key：
-       mkdir -p ~/.workbuddy && cp chat.example.json ~/.workbuddy/chat.json
-  4. 重启 8090 服务（按你现有的方式），工作台会自动改用真实模型。
+  3. 参照 chat.example.json 配置 ~/.workbuddy/chat.json，并限制文件权限为 600。
+     access_token 使用独立随机值（例如 openssl rand -hex 32）。
+  4. 重启 8090 服务，在 Workbench.app 里按需选择「在线模型」。
 
 配置 ~/.workbuddy/chat.json：
   {
     "base_url": "https://api.deepseek.com/v1",   // 任意 OpenAI 兼容地址
     "model": "deepseek-chat",
     "api_key": "sk-...",
+    "access_token": "独立的本机随机访问密钥",
     "temperature": 0.3,
     "timeout": 60
   }
@@ -23,12 +24,14 @@
   event: tool      {"name","status","rows"}
   event: delta     {"text"}
   event: proposal  {"title","items":[{title,owner,priority,due,at,tag}]}
-  event: doc       {"title","tag","excerpt"}
+  event: doc       {"title","tag","body"}
+  event: error     {"message"}
   event: done      {}
 """
 
 import json
 import re
+import secrets
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -45,18 +48,14 @@ def load_config():
         cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     except Exception:
         return None
-    if not (cfg.get("base_url") and cfg.get("model") and cfg.get("api_key")):
+    if not isinstance(cfg, dict) or not all(isinstance(cfg.get(key), str) and cfg[key]
+                                            for key in ("base_url", "model", "api_key", "access_token")):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", cfg["access_token"]):
         return None
     cfg.setdefault("temperature", 0.3)
     cfg.setdefault("timeout", 60)
     return cfg
-
-
-def _cors(handler):
-    handler.send_header("Access-Control-Allow-Origin", "*")
-    handler.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-    handler.send_header("Access-Control-Allow-Headers", "*")
-    handler.send_header("Access-Control-Allow-Private-Network", "true")
 
 
 def _send_json(handler, code, obj):
@@ -64,7 +63,7 @@ def _send_json(handler, code, obj):
     handler.send_response(code)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(body)))
-    _cors(handler)
+    handler.send_header("Cache-Control", "no-store")
     handler.end_headers()
     handler.wfile.write(body)
 
@@ -73,9 +72,10 @@ def _start_sse(handler):
     handler.send_response(200)
     handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
     handler.send_header("Cache-Control", "no-cache")
+    handler.send_header("Connection", "close")
     handler.send_header("X-Accel-Buffering", "no")
-    _cors(handler)
     handler.end_headers()
+    handler.close_connection = True
 
 
 def _sse(handler, event, data):
@@ -85,16 +85,21 @@ def _sse(handler, event, data):
 
 
 def _system_prompt(mode, context):
+    context = context if isinstance(context, dict) else {}
     date = (context or {}).get("date") or ""
     tasks = (context or {}).get("tasks") or []
     lines = ["你是 WorkBuddy 的办公自动化助手，服务一个中文个人工作台。",
              "当前日期：%s。" % (date or "未知")]
-    if tasks:
+    if isinstance(tasks, list) and tasks:
         lines.append("以下是看板里的任务（用于回答与排优先级，不要编造不存在的任务）：")
         for t in tasks[:MAX_TASKS]:
+            if not isinstance(t, dict):
+                continue
             lines.append("- %s（负责人 %s，%s，状态 %s，截止 %s）" % (
                 t.get("title", ""), t.get("owner", "未定"), t.get("priority", "P2"),
                 t.get("status", "todo"), t.get("due") or "未设"))
+            if t.get("doneAt"):
+                lines[-1] += " · 完成日期 %s" % t["doneAt"]
     if mode == "extract":
         lines.append("任务：从用户提供的文本里提取待办。只输出 JSON，不要任何解释或代码围栏，格式："
                      '{"items":[{"title":"...","owner":"我或Agent","priority":"P0-P3",'
@@ -111,12 +116,14 @@ def _system_prompt(mode, context):
 
 def _normalize_messages(messages):
     out = []
-    for m in (messages or [])[-16:]:
+    for m in (messages if isinstance(messages, list) else [])[-16:]:
+        if not isinstance(m, dict):
+            continue
         role = m.get("role")
         content = m.get("content")
         if role not in ("user", "assistant") or not isinstance(content, str) or not content.strip():
             continue
-        out.append({"role": role, "content": content[:8000]})
+        out.append({"role": role, "content": content})
     return out
 
 
@@ -184,13 +191,14 @@ def _parse_items(text):
 
 def _stream_reply(handler, resp):
     """把上游 SSE 增量转成工作台的 delta 事件。"""
+    finished = False
     for raw in resp:
         line = raw.decode("utf-8", "replace").strip()
         if not line.startswith("data:"):
             continue
         data = line[5:].strip()
         if data == "[DONE]":
-            break
+            return
         try:
             chunk = json.loads(data)
         except Exception:
@@ -198,18 +206,31 @@ def _stream_reply(handler, resp):
         choices = chunk.get("choices") or []
         if not choices:
             continue
+        if choices[0].get("finish_reason"):
+            finished = True
         delta = choices[0].get("delta") or {}
         content = delta.get("content")
         if isinstance(content, list):
             content = "".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
         if content:
             _sse(handler, "delta", {"text": content})
+    if not finished:
+        raise EOFError("upstream response interrupted")
 
 
 def handle_chat(handler):
     """POST /chat 入口，由 codex_eink.py 的 Handler.do_POST 调用。"""
-    if handler.client_address[0] not in LOCAL_IPS:
+    if handler.client_address[0] not in LOCAL_IPS or handler.headers.get("Origin") is not None:
         _send_json(handler, 403, {"ok": False, "error": "local only"})
+        return
+
+    cfg = load_config()
+    if not cfg:
+        _send_json(handler, 503, {"ok": False, "error": "模型代理尚未配置"})
+        return
+    authorization = handler.headers.get("Authorization", "").encode("utf-8")
+    if not secrets.compare_digest(authorization, ("Bearer " + cfg["access_token"]).encode("ascii")):
+        _send_json(handler, 401, {"ok": False, "error": "unauthorized"})
         return
 
     try:
@@ -226,44 +247,37 @@ def handle_chat(handler):
         _send_json(handler, 400, {"ok": False, "error": "invalid json"})
         return
 
-    cfg = load_config()
-    if not cfg:
-        _send_json(handler, 503, {
-            "ok": False,
-            "error": "chat 未配置",
-            "hint": "在 ~/.workbuddy/chat.json 填入 base_url / model / api_key 后重启服务",
-        })
+    if not isinstance(body, dict):
+        _send_json(handler, 400, {"ok": False, "error": "invalid body"})
         return
 
     mode = body.get("mode") or "auto"
     if mode not in ("auto", "ask", "extract", "doc", "weekly"):
         mode = "auto"
-    messages = [{"role": "system", "content": _system_prompt(mode, body.get("context"))}]
-    messages.extend(_normalize_messages(body.get("messages")))
+    conversation = _normalize_messages(body.get("messages"))
+    if not conversation or conversation[-1]["role"] != "user":
+        _send_json(handler, 400, {"ok": False, "error": "missing user message"})
+        return
+    messages = [{"role": "system", "content": _system_prompt(mode, body.get("context"))}, *conversation]
 
     structured = mode in ("extract", "doc", "weekly")
     try:
         resp = _upstream(cfg, messages, stream=not structured)
     except urllib.error.HTTPError as e:
-        detail = ""
-        try:
-            detail = e.read().decode("utf-8", "replace")[:300]
-        except Exception:
-            pass
-        _send_json(handler, 502, {"ok": False, "error": "上游 HTTP %s" % e.code, "detail": detail})
+        _send_json(handler, 502, {"ok": False, "error": "上游 HTTP %s" % e.code})
+        e.close()
         return
-    except Exception as e:
-        _send_json(handler, 502, {"ok": False, "error": "上游连接失败: %s" % e})
+    except (OSError, ValueError):
+        _send_json(handler, 502, {"ok": False, "error": "上游连接失败"})
         return
-
-    _start_sse(handler)
-    _sse(handler, "tool", {
-        "name": "调用模型",
-        "status": "ok",
-        "rows": [["模式", mode], ["模型", cfg["model"]]],
-    })
 
     try:
+        _start_sse(handler)
+        _sse(handler, "tool", {
+            "name": "调用模型",
+            "status": "ok",
+            "rows": [["模式", mode], ["模型", cfg["model"]]],
+        })
         if structured:
             raw = json.loads(resp.read().decode("utf-8", "replace"))
             content = ((raw.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
@@ -278,22 +292,17 @@ def handle_chat(handler):
             else:
                 title = "《本周周报（草稿）》" if mode == "weekly" else "《生成文档》"
                 tag = "模型生成"
-                _sse(handler, "doc", {"title": title, "tag": tag, "excerpt": content[:4000]})
+                _sse(handler, "doc", {"title": title, "tag": tag, "body": content})
                 _sse(handler, "delta", {"text": "已生成内容，可直接复制或在对话里继续修改。"})
         else:
             _stream_reply(handler, resp)
-    except Exception as e:
+        _sse(handler, "done", {})
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    except Exception:
         try:
-            _sse(handler, "delta", {"text": "\n\n（模型调用中断：%s）" % e})
-        except Exception:
+            _sse(handler, "error", {"message": "模型响应中断。"})
+        except OSError:
             pass
     finally:
-        try:
-            resp.close()
-        except Exception:
-            pass
-
-    try:
-        _sse(handler, "done", {})
-    except Exception:
-        pass
+        resp.close()

@@ -22,12 +22,3 @@
  
      def do_GET(self):
          parsed = urllib.parse.urlparse(self.path)
-@@ -763,7 +771,7 @@
-         # 允许本机工作台（tauri:// / file:// / http://127.0.0.1）跨域读取。
-         # Allow-Private-Network 用于通过 Chromium 的私有网络访问预检。
-         self.send_header("Access-Control-Allow-Origin", "*")
--        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-         self.send_header("Access-Control-Allow-Headers", "*")
-         self.send_header("Access-Control-Allow-Private-Network", "true")
-         self.send_header("Access-Control-Max-Age", "600")

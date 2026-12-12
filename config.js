@@ -48,7 +48,7 @@ window.WB_CONFIG = {
   brand: {
     title: 'WorkBuddy 工作台',
     subtitle: '本地 · 仅自己使用',
-    footer: '本地工作区 · 数据不出本机'
+    footer: '本地工作区 · 默认本机处理'
   },
 
   /* 左侧菜单：分组 + 条目；id 必须与 views 里的 id 一一对应 */
@@ -69,8 +69,6 @@ window.WB_CONFIG = {
           desc: '会话、上下文、工具调用与产物一体；生成的待办可一键加入看板' },
         { id: 'board', label: 'Agent 任务看板', title: '自动化任务看板',
           desc: '待办 / 进行中 / 待验收 / 已完成四列，支持详情抽屉、筛选与自然语言新增' },
-        { id: 'automation', label: '自动化与复盘', title: '自动化与复盘',
-          desc: '定时与事件规则、运行日志，以及近 7 天完成情况' },
         { id: 'start', label: '个人起始页', title: '个人起始页',
           desc: '焦点、待办、日程与快捷入口；焦点与勾选状态保存在本机' }
       ]
@@ -130,24 +128,25 @@ window.WB_CONFIG = {
             note: '选择 /tmp/workbuddy-auto-signin.out 可导入真实日志，自动读最后一行 JSON 更新上方指标。' }
         ]},
         { kind: 'signin', title: '手动执行签到脚本' },
-        { kind: 'footnote', text: '签到快照可用「导入日志」刷新，也可点「立即执行签到」手动补跑；AI 仪表盘读本机 8090 实时数据。其余页面是本地工作区，内容只存这台机器。' }
+        { kind: 'footnote', text: '签到快照可用「导入日志」刷新，也可点「立即执行签到」手动补跑；AI 仪表盘读本机 8090 实时数据。' }
       ]
     },
 
     {
       id: 'harness',
       blocks: [
-        { kind: 'footnote', text: '本地工作区 · 会话与消息只保存在本机浏览器；回答优先调用 8090 的 /chat，不可用时自动回落到本机模板；待办提议可一键加入看板。' },
+        { kind: 'footnote', text: '默认使用本机模板。选择在线模型时，本次输入以及勾选的上下文会发给配置的模型服务。' },
         { kind: 'workspace',
           modes: [
             { id: 'auto',    label: '自动' },
             { id: 'ask',     label: '问答' },
             { id: 'extract', label: '提取待办' },
             { id: 'doc',     label: '生成文档' },
-            { id: 'weekly',  label: '周报' }
+            { id: 'weekly',  label: '周报' },
+            { id: 'plan',    label: '今日计划' }
           ],
           chips: [
-            { mode: 'weekly',  label: '生成今日计划', prompt: '根据今天的任务和日程，生成今天的优先级计划。' },
+            { mode: 'plan',    label: '生成今日计划', prompt: '按优先级整理今天的看板任务。' },
             { mode: 'extract', label: '提取待办',     prompt: '12-11 办公自动化评审纪要：请补充看板的筛选与搜索，尽快确认 /chat 接口字段；麻烦整理一份规则触发条件清单，周五前给出。' },
             { mode: 'doc',     label: '总结文档',     prompt: '把《办公自动化方案 v1》总结成 5 条要点，并给出下一步建议。' },
             { mode: 'weekly',  label: '写周报',       prompt: '生成本周周报，重点写办公自动化和任务看板。' }
@@ -179,7 +178,19 @@ window.WB_CONFIG = {
             { name: 'GitHub',         state: '已连接', on: true }
           ],
           note: '连接器状态只做展示；飞书接入前，「消息提取」用手动粘贴纪要。'
-        }
+        },
+        { kind: 'automation', rules: [
+          { id: 'r1', name: '每日 09:00 生成今日计划', action: 'daily-plan', trigger: 'cron', expr: '0 9 * * *', enabled: true,
+            desc: '按未完成任务的优先级生成今日计划', next: '明天 09:00' },
+          { id: 'r2', name: '任务到期前 1 天提醒', action: 'due-remind', trigger: 'cron', expr: '0 18 * * *', enabled: true,
+            desc: '每天 18:00 检查明天到期的任务，并写入运行日志', next: '今天 18:00' },
+          { id: 'r3', name: '飞书消息提取待办', action: 'extract-messages', trigger: 'event', expr: 'message.received', enabled: true,
+            desc: '识别「请 / 麻烦 / 需要」句式；飞书未接入时跳过本次', next: '实时' },
+          { id: 'r4', name: '每周五 18:00 生成周报', action: 'weekly-report', trigger: 'cron', expr: '0 18 * * 5', enabled: true,
+            desc: '汇总本周完成和当前进行中、逾期的任务', next: '周五 18:00' },
+          { id: 'r5', name: '逾期任务自动升级', action: 'escalate', trigger: 'cron', expr: '0 10 * * *', enabled: false,
+            desc: '逾期任务 P2→P1、P1→P0，并写入运行日志', next: '每天 10:00' }
+        ]}
       ]
     },
 
@@ -210,25 +221,8 @@ window.WB_CONFIG = {
             { text: '清理 dist 备份目录', desc: '保留最近两份，其余归档。', owner: 'Agent', priority: 'P3', dueIn: -2, at: '16:00', tags: ['清理'], source: '手动', doneIn: -2 },
             { text: '回复飞书：周五评审时间', desc: '确认 15:00–16:00，并同步会议室。', owner: '我', priority: 'P2', dueIn: -1, at: '10:00', tags: ['沟通'], source: '飞书', doneIn: -1 }
           ]}
-        ]}
-      ]
-    },
-
-    {
-      id: 'automation',
-      blocks: [
-        { kind: 'automation', rules: [
-          { id: 'r1', name: '每日 09:00 生成今日计划', action: 'daily-plan', trigger: 'cron', expr: '0 9 * * *', enabled: true,
-            desc: '汇总未完成任务与日程，生成今日优先级并推到工作台', next: '明天 09:00' },
-          { id: 'r2', name: '任务到期前 1 天提醒', action: 'due-remind', trigger: 'event', expr: 'task.due - 24h', enabled: true,
-            desc: '列出明天到期的任务，并在看板与运行日志里提示', next: '今天 18:00' },
-          { id: 'r3', name: '飞书消息提取待办', action: 'extract-messages', trigger: 'event', expr: 'message.received', enabled: true,
-            desc: '识别「请 / 麻烦 / 需要」句式；飞书未接入时跳过本次', next: '实时' },
-          { id: 'r4', name: '每周五 18:00 生成周报', action: 'weekly-report', trigger: 'cron', expr: '0 18 * * 5', enabled: true,
-            desc: '汇总本周完成 / 逾期 / 新增，生成周报草稿', next: '周五 18:00' },
-          { id: 'r5', name: '逾期任务自动升级', action: 'escalate', trigger: 'cron', expr: '0 10 * * *', enabled: false,
-            desc: '逾期任务 P2→P1、P1→P0，并写入运行日志', next: '每天 10:00' }
-        ]}
+        ]},
+        { kind: 'boardtrend' }
       ]
     },
 
@@ -313,12 +307,12 @@ window.WB_CONFIG = {
             '当前 .app 使用 macOS 的系统 WebView，无地址栏、离线可用。',
             { t: '账号管理通过桌面端访问系统钥匙串，凭证由本机保管。', cls: 'sub' },
             { t: '改完 config.js 后需重新打包，改动才会进入 .app。', cls: 'sub' },
-            { t: 'AI 工作台、任务看板与自动化规则都可本地交互，数据不出本机', badge: 'ok' }
+            { t: 'AI 工作台默认在本机处理。选择在线模型时，所选内容会发给配置的模型服务。', cls: 'sub' }
           ] }
         ]},
         { kind: 'cards', cols: 1, cards: [
           { title: '关于「复刻网上那个工作台」', lines: [
-            '这一版把几种常见形态做成了可用的本地工作区：签到控制台与 AI 仪表盘读本机真实数据；AI 工作台、任务看板、自动化与复盘可在本机交互，内容只存本机浏览器。',
+            '签到控制台与 AI 仪表盘读取本机数据；任务看板和自动化规则保存在本机，AI 工作台可按需使用在线模型。',
             { t: '如果你指的是某个具体产品，把名字、链接或截图发我，我按它的布局、配色和交互单独做一版；也可以把某一版深化成最终形态。', cls: 'sub' },
             { t: 'AI 仪表盘的额度、用量与模型分布来自本机 8090 服务与会话记录；会话、任务、焦点由你在本机录入。', cls: 'sub' }
           ] }

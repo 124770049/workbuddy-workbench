@@ -1,8 +1,9 @@
 {
-  "_hint": "复制到 ~/.workbuddy/chat.json 后填入真实值；_hint 字段会被忽略。",
+  "_hint": "在 ~/.workbuddy/chat.json 填入真实值，文件权限设为 600。access_token 用 openssl rand -hex 32 生成。",
   "base_url": "https://api.deepseek.com/v1",
   "model": "deepseek-chat",
   "api_key": "sk-替换成你自己的Key",
+  "access_token": "替换成本机随机访问密钥",
   "temperature": 0.3,
   "timeout": 60
 }

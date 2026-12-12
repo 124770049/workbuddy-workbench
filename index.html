@@ -156,8 +156,10 @@ a:hover{text-decoration:underline}
 .doc{border:1px solid var(--border);border-radius:10px;padding:11px 12px}
 .doc-h{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;margin-bottom:6px}
 .doc-h .tag{margin-left:auto}
-.doc pre{margin:0 0 9px;background:var(--muted);border-radius:7px;padding:9px 10px;font-size:12px;line-height:1.65;white-space:pre-wrap;font-family:inherit;color:var(--text)}
+.doc pre{margin:0 0 9px;background:var(--muted);border-radius:7px;padding:9px 10px;font-size:12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;color:var(--text)}
 .doc-acts{display:flex;gap:6px}
+.automationblock > summary,.doc > summary{cursor:pointer;font-weight:600}
+.automationblock[open] > summary,.doc[open] > summary{margin-bottom:10px}
 .typing{display:inline-flex;gap:4px;align-items:center;padding:10px 12px}
 .typing i{width:5px;height:5px;border-radius:50%;background:var(--sub);animation:wbblink 1s infinite}
 .typing i:nth-child(2){animation-delay:.15s}
@@ -601,11 +603,16 @@ a:hover{text-decoration:underline}
   var WS_KEY_V1 = 'wb-workspace-v1';
   var WB_COLS = [['todo','待办'],['doing','进行中'],['review','待验收'],['done','已完成']];
   var WB_COL_DOT = {todo:'var(--p3)',doing:'var(--accent)',review:'var(--warn)',done:'var(--ok)'};
-  var WV = { mode:'auto', drawer:'' };
+  var WV = { mode:'auto', drawer:'', cloud:false, shareHistory:false, shareTasks:false };
+  var chatBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.workbenchChat;
+  var chatRequests = new Map();
 
   function wbPad(n){ return (n < 10 ? '0' : '') + n; }
   function wbISO(off){
     var t = new Date(); t.setHours(12, 0, 0, 0); t.setDate(t.getDate() + off);
+    return wbDateKey(t);
+  }
+  function wbDateKey(t){
     return t.getFullYear() + '-' + wbPad(t.getMonth() + 1) + '-' + wbPad(t.getDate());
   }
   function wbToday(){ return wbISO(0); }
@@ -631,8 +638,10 @@ a:hover{text-decoration:underline}
     wbToastTimer = setTimeout(function(){ n.classList.remove('on'); }, 1800);
   }
   function wsCopy(text){
-    if(navigator.clipboard && navigator.clipboard.writeText){
-      navigator.clipboard.writeText(text).then(function(){ wbToast('已复制到剪贴板'); },
+    var clipboard = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.workbenchClipboard;
+    if(clipboard || (navigator.clipboard && navigator.clipboard.writeText)){
+      var result = clipboard ? clipboard.postMessage(text) : navigator.clipboard.writeText(text);
+      result.then(function(){ wbToast('已复制到剪贴板'); },
         function(){ wbToast('复制失败，请手动选择文本'); });
     } else {
       wbToast('当前环境不支持剪贴板，请手动选择文本');
@@ -640,7 +649,7 @@ a:hover{text-decoration:underline}
   }
 
   function wsEmpty(){
-    return { v:2, chat:null, tasks:[], rules:[], logs:[],
+    return { v:2, chat:null, tasks:[], rules:[], logs:[], documents:[],
       filters:{ q:'', owner:'all', pri:'all', overdue:false },
       tasksSeeded:false, rulesSeeded:false };
   }
@@ -654,14 +663,17 @@ a:hover{text-decoration:underline}
     if(old && old.v === 1){
       s.chat = wsMigrateChat(old.chat);
       s.tasks = wsMigrateBoard(old.board);
-      if(s.tasks.length) s.tasksSeeded = true;
+      s.tasksSeeded = Boolean(old.board && Array.isArray(old.board.cols));
     }
     return s;
   }
-  function wsSave(){ try{ localStorage.setItem(WS_KEY, JSON.stringify(WS)); }catch(e){} }
+  function wsSave(){
+    try{ localStorage.setItem(WS_KEY, JSON.stringify(WS)); return true; }catch(e){ return false; }
+  }
 
   var WB_PRI = { '高':'P1', '中':'P2', '低':'P3' };
   var WS = wsLoad();
+  if(!Array.isArray(WS.documents)) WS.documents = [];
 
   function wsMigrateChat(chat){
     if(!chat || !chat.sessions || !chat.sessions.length) return null;
@@ -764,6 +776,16 @@ a:hover{text-decoration:underline}
       wsSave();
     }
     if(!WS.filters) WS.filters = { q:'', owner:'all', pri:'all', overdue:false };
+    var recovered = false;
+    WS.chat.sessions.forEach(function(session){
+      session.messages.forEach(function(message){
+        if(!message.typing) return;
+        message.typing = false;
+        message.interrupted = true;
+        recovered = true;
+      });
+    });
+    if(recovered) wsSave();
   }
 
   function wsActiveSession(){
@@ -810,6 +832,36 @@ a:hover{text-decoration:underline}
 
     var comp = el('div', 'wcomposer');
     var modes = el('div', 'modes'); modes.id = 'chatModes'; comp.appendChild(modes);
+    if(chatBridge){
+      var source = el('div', 'chips');
+      function sourceOption(id, label){
+        var row = el('label', 'chip');
+        var check = el('input'); check.type = 'checkbox'; check.id = id;
+        row.appendChild(check); row.appendChild(document.createTextNode(' ' + label));
+        source.appendChild(row);
+        return check;
+      }
+      var cloud = sourceOption('wsCloud', '在线模型');
+      var history = sourceOption('wsShareHistory', '附带本会话最近消息');
+      var tasks = sourceOption('wsShareTasks', '附带看板任务');
+      var disclosure = el('p', 'note', '在线模型会将本次输入及勾选的内容发给配置的模型服务。');
+      function updateSource(){
+        cloud.checked = WV.cloud;
+        history.checked = WV.shareHistory;
+        tasks.checked = WV.shareTasks;
+        history.disabled = tasks.disabled = disclosure.hidden = !WV.cloud;
+      }
+      cloud.addEventListener('change', function(){
+        WV.cloud = cloud.checked;
+        if(!WV.cloud) WV.shareHistory = WV.shareTasks = false;
+        updateSource();
+      });
+      history.addEventListener('change', function(){ WV.shareHistory = history.checked; });
+      tasks.addEventListener('change', function(){ WV.shareTasks = tasks.checked; });
+      comp.appendChild(source);
+      comp.appendChild(disclosure);
+      updateSource();
+    }
     var crow = el('div', 'crow');
     var ta = el('textarea', 'cinput'); ta.id = 'chatInput'; ta.rows = 1;
     ta.placeholder = '描述要做的事，或直接粘贴一段会议纪要…';
@@ -888,21 +940,22 @@ a:hover{text-decoration:underline}
     var box = root.querySelector('#chatStream'); if(!box) return;
     var s = wsActiveSession();
     if(!s || !s.messages || !s.messages.length){
-      box.innerHTML = '<p class="note">这个会话还没有消息。在下方输入框描述要做的事，内容只保存在本机。</p>';
+      box.innerHTML = '<p class="note">这个会话还没有消息。在下方输入框描述要做的事。</p>';
       return;
     }
     box.innerHTML = s.messages.map(function(m){
-      if(m.typing){
-        return '<div class="wmsg"><div class="who"><span class="avatar">AI</span> AI 助手</div>' +
-          '<div class="wbubble typing"><i></i><i></i><i></i></div></div>';
-      }
       if(m.role === 'user'){
         return '<div class="wmsg user"><div class="who">我 · ' + wsEsc(m.time || '') + '</div>' +
           '<div class="wbubble">' + wsEsc(m.text) + '</div></div>';
       }
       var body = (m.blocks || []).map(function(b, bi){ return wsRenderBlock(b, m, bi); }).join('');
-      return '<div class="wmsg"><div class="who"><span class="avatar">AI</span> AI 助手 <span class="src">本机</span></div>' +
-        '<div class="wblocks">' + body + '</div></div>';
+      var source = m.source === 'cloud' ? '在线模型' : m.source === 'template' ? '本机模板' : m.source === 'local' ? '本机' : '历史记录';
+      var waiting = m.typing ? '<div class="wbubble typing" aria-label="正在生成"><i></i><i></i><i></i></div>' : '';
+      var retry = m.interrupted ? '<p class="note">回复中断 ' +
+        '<button type="button" class="mini" data-act="chat-retry" data-id="' + wsEsc(m.id) + '">重试</button></p>' : '';
+      var fallback = !m.interrupted && m.fallback ? '<p class="note">在线模型暂不可用，已使用本机模板。</p>' : '';
+      return '<div class="wmsg"><div class="who"><span class="avatar">AI</span> AI 助手 <span class="src">' + source + '</span></div>' +
+        '<div class="wblocks">' + body + waiting + fallback + retry + '</div></div>';
     }).join('');
     box.scrollTop = box.scrollHeight;
   }
@@ -921,32 +974,51 @@ a:hover{text-decoration:underline}
     if(b.type === 'proposal'){
       var items = (b.items || []).map(function(it, ii){
         var due = it.due ? (it.due === wbToday() ? '今天' : it.due === wbISO(1) ? '明天' : wbMD(it.due)) + (it.at ? ' ' + it.at : '') : '';
+        var existing = wsProposalReference(it);
         return '<div class="pitem' + (it.added ? ' added' : '') + '">' +
           '<span class="pbar" style="background:var(--' + wsPriClass(it.priority) + ')"></span>' +
           '<div class="ptext"><div class="ptitle">' + wsEsc(it.title) + '</div>' +
           '<div class="pmeta">' + wsEsc(it.owner || '未定') + ' · ' + wsEsc(it.priority || 'P2') +
           (due ? ' · ' + wsEsc(due) : '') + (it.tag ? ' · ' + wsEsc(it.tag) : '') + '</div></div>' +
-          (it.added
+          (existing ? (existing.task
+            ? '<button class="mini" data-act="plan-task" data-id="' + wsEsc(existing.task.id) + '">打开任务</button>'
+            : '<span class="mini">任务不可用</span>') : it.added
             ? '<span class="mini" style="cursor:default">已加入</span>'
             : '<button class="mini" data-act="prop-add" data-msg="' + wsEsc(m.id) + '" data-bi="' + bi + '" data-ii="' + ii + '">加入</button>') +
           '</div>';
       }).join('');
-      var allDone = (b.items || []).length && (b.items || []).every(function(x){ return x.added; });
+      var newItems = (b.items || []).filter(function(it){ return !wsProposalReference(it); });
       return '<div class="proposal"><div class="prop-h">' + wsEsc(b.title) +
-        (allDone ? '<span class="badge ok" style="margin-left:auto">已全部加入</span>'
-                 : '<button class="btn" data-act="prop-all" data-msg="' + wsEsc(m.id) + '" data-bi="' + bi + '">全部加入</button>') +
+        (!newItems.length ? '' : newItems.every(function(it){ return it.added; })
+          ? '<span class="badge ok" style="margin-left:auto">已全部加入</span>'
+          : '<button class="btn" data-act="prop-all" data-msg="' + wsEsc(m.id) + '" data-bi="' + bi + '">全部加入</button>') +
         '</div>' + items + '</div>';
     }
     if(b.type === 'doc'){
       return '<div class="doc"><div class="doc-h">' + wsEsc(b.title) +
         '<span class="tag">' + wsEsc(b.tag || '草稿') + '</span></div>' +
-        '<pre>' + wsEsc(b.excerpt) + '</pre>' +
+        '<pre>' + wsEsc(wsDocBody(b)) + '</pre>' +
         '<div class="doc-acts">' +
         '<button class="mini" data-act="doc-copy" data-msg="' + wsEsc(m.id) + '" data-bi="' + bi + '">复制全文</button>' +
-        '<button class="mini" data-act="doc-save" data-msg="' + wsEsc(m.id) + '" data-bi="' + bi + '">保存到文档</button>' +
+        '<button class="mini" data-act="doc-save" data-msg="' + wsEsc(m.id) + '" data-bi="' + bi + '">' + (WS.documents.some(function(d){ return d.id === m.id + ':' + bi; }) ? '已保存' : '保存到文档') + '</button>' +
         '</div></div>';
     }
     return '';
+  }
+
+  function wsDocBody(doc){ return typeof doc.body === 'string' ? doc.body : (doc.excerpt || ''); }
+
+  function wsSaveDocument(found, block, index){
+    var id = found.m.id + ':' + index;
+    if(WS.documents.some(function(doc){ return doc.id === id; })){ wbToast('这份文档已保存'); return; }
+    WS.documents.unshift({ id:id, title:block.title, body:wsDocBody(block), session:found.s.title });
+    if(!wsSave()){
+      WS.documents.shift();
+      wbToast('没有足够的本机存储空间，请先复制全文');
+      return;
+    }
+    wsPaintAll();
+    wbToast('已保存到本机文档列表');
   }
 
   function wsRecentDocs(){
@@ -976,6 +1048,9 @@ a:hover{text-decoration:underline}
       '<div class="ctxcell"><b>' + open.filter(function(t){ return t.status === 'doing'; }).length + '</b><span>进行中</span></div>' +
       '<div class="ctxcell"><b>' + WS.tasks.filter(function(t){ return t.status === 'done'; }).length + '</b><span>已完成</span></div>' +
       '</div>';
+    html += '<div class="ctx-title">已保存文档</div>';
+    html += WS.documents.length ? '<button class="mini" data-act="doc-list">查看全部（' + WS.documents.length + '）</button>'
+      : '<p class="note">文档卡上的「保存到文档」可将全文保存到这里。</p>';
     html += '<div class="ctx-title">最近文档</div>';
     html += docs.length ? docs.map(function(d){
       return '<div class="ctx-item"><span class="dot gray"></span><span class="grow">' + wsEsc(d.title) + '</span><span class="when">' + wsEsc(d.session) + '</span></div>';
@@ -1001,6 +1076,7 @@ a:hover{text-decoration:underline}
     return 'auto';
   }
   function wsAutoMode(text){
+    if(/今日计划|今天的优先级/.test(text)) return 'plan';
     if(/周报/.test(text)) return 'weekly';
     if(/待办|纪要|提取/.test(text)) return 'extract';
     if(/文档|总结|摘要/.test(text)) return 'doc';
@@ -1009,118 +1085,141 @@ a:hover{text-decoration:underline}
   function wsSend(){
     var inp = document.getElementById('chatInput');
     if(!inp) return;
-    var text = (inp.value || '').trim();
-    if(!text) return;
-    var s = wsActiveSession(); if(!s) return;
+    var text = inp.value.trim(), session = wsActiveSession();
+    if(!text || !session) return;
     var mode = wsMode() === 'auto' ? wsAutoMode(text) : wsMode();
-    s.messages.push({ id:wsId(), role:'user', text:text, time:wsNow() });
-    var ai = { id:wsId(), role:'ai', blocks:[], typing:true, time:wsNow() };
-    s.messages.push(ai);
-    s.meta = '刚刚 · 本机';
+    var user = { id:wsId(), role:'user', text:text, time:wsNow() };
+    var ai = { id:wsId(), role:'ai', blocks:[], time:wsNow(), mode:mode, userId:user.id };
+    session.messages.push(user, ai);
     inp.value = ''; inp.style.height = 'auto';
-    wsSave(); wsPaintAll();
-
-    var history = s.messages.filter(function(m){ return !m.typing; }).map(function(m){
-      if(m.role === 'user') return { role:'user', content:m.text || '' };
-      var parts = (m.blocks || []).map(function(b){
-        return b.text || b.excerpt || b.title || '';
-      }).filter(Boolean);
-      return { role:'assistant', content: parts.join('\n') };
-    }).slice(-12);
-
-    wsRequestChat(mode, text, history).then(function(blocks){
-      ai.blocks = (blocks && blocks.length) ? blocks : wsLocalReply(mode, text);
-      ai.typing = false; wsSave(); wsPaintAll();
-    }).catch(function(){
-      ai.blocks = wsLocalReply(mode, text);
-      ai.typing = false; wsSave(); wsPaintAll();
-    });
+    wsReply(session, user, ai);
   }
 
-  function wsRequestChat(mode, text, history){
-    if(!window.fetch) return Promise.reject(new Error('no fetch'));
-    var ctl = window.AbortController ? new AbortController() : null;
-    var timer = setTimeout(function(){ if(ctl) ctl.abort(); }, 20000);
-    var payload = {
-      mode: mode,
-      messages: history,
-      context: {
-        date: wbToday(),
-        tasks: WS.tasks.slice(0, 40).map(function(t){
-          return { id:t.id, title:t.title, status:t.status, owner:t.owner, priority:t.priority, due:t.due, tags:t.tags };
-        })
-      }
-    };
-    return fetch('http://127.0.0.1:8090/chat', {
-      method:'POST',
-      headers:{ 'Content-Type':'application/json' },
-      body: JSON.stringify(payload),
-      signal: ctl ? ctl.signal : undefined
-    }).then(function(r){
-      if(!r.ok) throw new Error('HTTP ' + r.status);
-      var ct = r.headers.get('content-type') || '';
-      if(ct.indexOf('text/event-stream') >= 0) return wsReadSSE(r);
-      return r.json().then(function(o){
-        if(o && o.blocks && o.blocks.length) return wsFixBlocks(o.blocks);
-        if(o && o.reply) return [{ type:'text', text:String(o.reply) }];
-        throw new Error('empty');
-      });
-    }).then(function(blocks){
-      clearTimeout(timer);
-      if(!blocks || !blocks.length) throw new Error('empty');
-      return blocks;
-    }).catch(function(e){
-      clearTimeout(timer);
-      throw e;
-    });
+  function wsRetryChat(id){
+    var found = wsFindMessage(id);
+    if(!found || found.m.typing || !found.m.interrupted) return;
+    var earlier = found.s.messages.slice(0, found.s.messages.indexOf(found.m));
+    var user = earlier.reverse().find(function(m){ return m.role === 'user' && (!found.m.userId || found.m.userId === m.id); });
+    if(user) wsReply(found.s, user, found.m);
   }
 
-  function wsReadSSE(res){
-    var blocks = [], textBi = -1;
-    function handle(ev, data){
-      if(!data) return;
-      if(ev === 'delta' && data.text != null){
-        if(textBi < 0){ blocks.push({ type:'text', text:'' }); textBi = blocks.length - 1; }
-        blocks[textBi].text += String(data.text);
-      } else if(ev === 'tool'){
-        blocks.push({ type:'tool', name:data.name || '工具', status:data.status || 'ok', rows:data.rows || [] });
-        textBi = -1;
-      } else if(ev === 'proposal'){
-        blocks.push({ type:'proposal', title:data.title || '建议', items:data.items || [] });
-        textBi = -1;
-      } else if(ev === 'doc'){
-        blocks.push({ type:'doc', title:data.title || '文档', tag:data.tag || '草稿', excerpt:data.excerpt || '' });
-        textBi = -1;
-      }
+  async function wsReply(session, user, ai){
+    var mode = ai.mode || wsAutoMode(user.text);
+    ai.source = WV.cloud && chatBridge && mode !== 'plan' ? 'cloud' : 'template';
+    ai.blocks = [];
+    ai.interrupted = ai.fallback = false;
+    if(ai.source === 'template'){
+      ai.blocks = wsLocalReply(mode, user.text);
+      session.meta = '刚刚 · 本机';
+      wsSave(); wsPaintAll();
+      return;
     }
-    var reader = res.body.getReader(), dec = new TextDecoder(), buf = '';
-    return (function read(){
-      return reader.read().then(function(r){
-        if(r.done) return wsFixBlocks(blocks);
-        buf += dec.decode(r.value, { stream:true });
-        var parts = buf.split('\n\n');
-        buf = parts.pop();
-        parts.forEach(function(p){
-          var ev = 'message', data = '';
-          p.split('\n').forEach(function(line){
-            if(line.indexOf('event:') === 0) ev = line.slice(6).trim();
-            else if(line.indexOf('data:') === 0) data += line.slice(5).trim();
-          });
-          if(data){ try{ handle(ev, JSON.parse(data)); }catch(e){} }
-        });
-        return read();
+    ai.typing = true;
+    session.meta = '刚刚 · 在线模型';
+    var payload = { mode:mode, context:{ date:wbToday() }, messages:[] };
+    if(WV.shareHistory){
+      payload.messages = session.messages.slice(0, session.messages.indexOf(user)).filter(function(m){
+        return !m.typing && !m.interrupted;
+      }).slice(-10).map(function(m){
+        var content = m.role === 'user' ? m.text : (m.blocks || []).map(function(b){
+          return b.text || b.body || b.excerpt || b.title || '';
+        }).join('\n');
+        return { role:m.role === 'user' ? 'user' : 'assistant', content:content.slice(0, 4000) };
       });
-    })();
+    }
+    payload.messages.push({ role:'user', content:user.text });
+    if(WV.shareTasks){
+      payload.context.tasks = WS.tasks.slice(0, 40).map(function(t){
+        return { title:t.title, status:t.status, owner:t.owner, priority:t.priority, due:t.due, doneAt:t.doneAt };
+      });
+    }
+    wsSave(); wsPaintAll();
+    var frame = 0;
+    function paintProgress(){
+      if(frame) return;
+      frame = requestAnimationFrame(function(){
+        frame = 0;
+        var root = document.querySelector('.wsblock');
+        if(root && wsActiveSession() === session) wsRenderStream(root);
+      });
+    }
+    try {
+      await wsRequestChat(payload, ai.blocks, paintProgress);
+    } catch(e){
+      if(ai.blocks.some(function(b){ return b.type !== 'tool'; })){
+        ai.interrupted = true;
+      } else {
+        ai.blocks = wsLocalReply(mode, user.text);
+        ai.source = 'template';
+        ai.fallback = true;
+        session.meta = '刚刚 · 本机模板';
+      }
+    } finally {
+      if(frame) cancelAnimationFrame(frame);
+      ai.typing = false;
+      wsSave(); wsPaintAll();
+    }
+  }
+
+  window.wbChatReceive = function(id, event){
+    var receive = chatRequests.get(id);
+    if(receive) receive(event);
+  };
+
+  function wsRequestChat(payload, blocks, update){
+    var id = wsId();
+    return new Promise(function(resolve, reject){
+      var decoder = new TextDecoder(), buffer = '', textBlock = null;
+      function finish(ok){
+        chatRequests.delete(id);
+        if(ok && blocks.some(function(b){ return b.type !== 'tool'; })) resolve();
+        else reject(new Error('chat interrupted'));
+      }
+      function readEvents(){
+        var separator;
+        while((separator = buffer.indexOf('\n\n')) >= 0){
+          var event = '', data = [];
+          buffer.slice(0, separator).split('\n').forEach(function(line){
+            if(line.indexOf('event:') === 0) event = line.slice(6).trim();
+            if(line.indexOf('data:') === 0) data.push(line.slice(5).trim());
+          });
+          buffer = buffer.slice(separator + 2);
+          if(!data.length) continue;
+          var value = JSON.parse(data.join('\n'));
+          if(event === 'done'){ finish(true); return; }
+          if(event === 'error'){ finish(false); return; }
+          if(event === 'delta' && value.text){
+            if(!textBlock){ textBlock = { type:'text', text:'' }; blocks.push(textBlock); }
+            textBlock.text += value.text;
+          } else if(event === 'tool' || event === 'proposal' || event === 'doc'){
+            blocks.push(wsFixBlocks([Object.assign({}, value, { type:event })])[0]);
+            textBlock = null;
+          }
+        }
+      }
+      chatRequests.set(id, function(event){
+        try {
+          if(event.chunk){
+            var bytes = Uint8Array.from(atob(event.chunk), function(c){ return c.charCodeAt(0); });
+            buffer += decoder.decode(bytes, { stream:true });
+            readEvents(); update();
+          }
+          if(event.closed) finish(false);
+        } catch(e){ finish(false); }
+      });
+      chatBridge.postMessage({ id:id, payload:payload }).catch(function(){ finish(false); });
+    });
   }
 
   function wsLocalReply(mode, text){
+    if(mode === 'plan') return wsPlanBlocks();
+    if(mode === 'weekly') return wsWeeklyBlocks();
     var open = WS.tasks.filter(function(t){ return t.status !== 'done'; });
-    var done = WS.tasks.filter(function(t){ return t.status === 'done'; });
     var over = open.filter(wsIsOverdue);
     if(mode === 'extract'){
       var parts = String(text).split(/[\n；;。]/).map(function(s){ return s.trim(); })
         .filter(function(s){ return s.length >= 4 && !/^(把这段|以下|会议纪要)/.test(s); });
-      if(!parts.length) parts = ['补充看板的筛选与搜索', '确认 /chat 接口字段', '整理规则触发条件清单'];
+      if(!parts.length) return [{ type:'text', text:'未识别到明确的待办，请粘贴包含具体行动的纪要。' }];
       var items = parts.slice(0, 4).map(function(s, i){
         var owner = /确认|整理|补充/.test(s) ? '我' : 'Agent';
         var pri = /尽快|紧急|P0/.test(s) ? 'P0' : (i === 0 ? 'P1' : 'P2');
@@ -1135,18 +1234,10 @@ a:hover{text-decoration:underline}
         { type:'text', text:'内容由本机模板解析，未调用模型。按句号与分号切分，并结合「尽快 / 确认 / 整理」推断优先级与负责人。' }
       ];
     }
-    if(mode === 'weekly' || mode === 'doc'){
-      var rate = Math.round(done.length / Math.max(1, WS.tasks.length) * 100);
-      var excerpt = '本周完成：' + done.length + ' 项；进行中 ' +
-        WS.tasks.filter(function(t){ return t.status === 'doing'; }).length + ' 项；逾期 ' + over.length +
-        ' 项，完成率 ' + rate + '%。已完成事项包括看板四列与详情抽屉、对话产物入板、自动化规则与运行日志。' +
-        '风险：逾期任务需要在本周内清理。下周计划：接入 8090 的 /chat 流式接口，并把每日计划与周报改为常驻调度。';
+    if(mode === 'doc'){
       return [
-        { type:'tool', name:'汇总本周任务与自动化运行', status:'ok',
-          rows:[['已完成', done.length + ' 项'], ['进行中', WS.tasks.filter(function(t){ return t.status === 'doing'; }).length + ' 项'],
-            ['逾期', over.length + ' 项'], ['完成率', rate + '%']] },
-        { type:'doc', title: mode === 'weekly' ? '《本周周报（草稿）》' : '《办公自动化摘要》', tag:'草稿', excerpt:excerpt },
-        { type:'text', text:'内容基于当前看板任务生成（本机模板）。复制后可直接粘贴到飞书文档，或继续在对话里修改。' }
+        { type:'doc', title:'《文档草稿》', tag:'草稿', body:text },
+        { type:'text', text:'已将输入整理为本机草稿。需要摘要或改写时，可选择在线模型。' }
       ];
     }
     return [
@@ -1179,11 +1270,21 @@ a:hover{text-decoration:underline}
     WS.tasks.push(t);
     return t;
   }
+  function wsProposalReference(item){
+    if(item.taskId) return { task:wsFindTask(item.taskId) };
+    if(item.tag !== '来自今日计划') return null;
+    // Upgrade the behavior of plans already saved without a task ID.
+    return { task:WS.tasks.find(function(task){
+      return task.title === item.title && task.owner === item.owner && !(task.tags || []).includes('来自今日计划');
+    }) };
+  }
+
   function wsAddProposal(msgId, bi, ii){
     var f = wsFindMessage(msgId); if(!f) return;
     var block = (f.m.blocks || [])[bi];
     if(!block || !block.items[ii] || block.items[ii].added) return;
     var it = block.items[ii];
+    if(wsProposalReference(it)) return;
     wsCreateTask(it, f.s.title, f.s.id);
     it.added = true;
     wsSave(); wsPaintAll();
@@ -1194,7 +1295,7 @@ a:hover{text-decoration:underline}
     var block = (f.m.blocks || [])[bi]; if(!block) return;
     var n = 0;
     (block.items || []).forEach(function(it){
-      if(it.added) return;
+      if(it.added || wsProposalReference(it)) return;
       wsCreateTask(it, f.s.title, f.s.id);
       it.added = true; n++;
     });
@@ -1380,6 +1481,9 @@ a:hover{text-decoration:underline}
   /* ---------- 详情抽屉 ---------- */
   function wsOpenDrawer(id){
     WV.drawer = id;
+    wsShowDrawer();
+  }
+  function wsShowDrawer(){
     wsRenderDrawer();
     document.getElementById('wbOverlay').classList.add('on');
     document.getElementById('wbDrawer').classList.add('on');
@@ -1393,6 +1497,14 @@ a:hover{text-decoration:underline}
   }
   function wsRenderDrawer(){
     var d = document.getElementById('wbDrawer'); if(!d) return;
+    if(WV.drawer === 'documents'){
+      d.innerHTML = '<div class="wb-drawer-h"><h3>已保存文档</h3><button class="mini" data-act="drawer-close">关闭</button></div>' +
+        '<div class="wb-drawer-b">' + WS.documents.map(function(doc){
+          return '<details class="doc"><summary>' + wsEsc(doc.title) + '</summary><pre>' + wsEsc(doc.body) + '</pre>' +
+            '<button class="mini" data-act="saved-doc-copy" data-id="' + wsEsc(doc.id) + '">复制全文</button></details>';
+        }).join('') + '</div>';
+      return;
+    }
     var t = WV.drawer ? wsFindTask(WV.drawer) : null;
     if(!t){ d.innerHTML = ''; return; }
     var due = wsDueInfo(t);
@@ -1432,24 +1544,29 @@ a:hover{text-decoration:underline}
 
   /* ---------- 自动化与复盘 ---------- */
   function renderAutomationBlock(b){
-    var node = el('div', 'automationblock'); node._cfg = b;
+    var node = el('details', 'card automationblock');
+    node.appendChild(el('summary', null, '自动化规则与运行日志'));
     var kpis = el('div', 'kpis3'); kpis.id = 'autoKpis'; node.appendChild(kpis);
     var grid = el('div', 'rules');
     var c1 = el('div', 'card'); c1.appendChild(el('h3', null, '自动化规则'));
     var list = el('div'); list.id = 'autoRules'; c1.appendChild(list);
-    c1.appendChild(el('p', 'note', '规则在页面打开时按计划补跑；常驻调度需要 8090 侧提供 /automation/tick。'));
+    c1.appendChild(el('p', 'note', '工作台打开时检查定时规则，并补跑当天错过的执行。'));
     var c2 = el('div', 'card'); c2.appendChild(el('h3', null, '运行日志'));
     var logs = el('div'); logs.id = 'autoLogs'; c2.appendChild(logs);
     grid.appendChild(c1); grid.appendChild(c2); node.appendChild(grid);
 
-    var c3 = el('div', 'card'); c3.style.marginTop = '14px';
-    c3.appendChild(el('h3', null, '近 7 天完成趋势'));
-    var trend = el('div', 'trend'); trend.id = 'autoTrend'; c3.appendChild(trend);
-    c3.appendChild(el('p', 'note', '按任务的完成日期统计；从旧看板迁移的任务没有完成日期，不计入历史。'));
-    node.appendChild(c3);
-
     node._paint = function(){ wsPaintAutomation(node); };
     wsPaintAutomation(node);
+    return node;
+  }
+
+  function renderCompletionTrendBlock(){
+    var node = el('div', 'card boardtrend');
+    node.appendChild(el('h3', null, '近 7 天完成趋势'));
+    var trend = el('div', 'trend'); node.appendChild(trend);
+    node.appendChild(el('p', 'note', '按任务完成日期统计。旧看板没有完成日期的任务不计入历史。'));
+    node._paint = function(){ wsPaintTrend(trend); };
+    node._paint();
     return node;
   }
 
@@ -1459,6 +1576,7 @@ a:hover{text-decoration:underline}
     return '<span class="badge">跳过</span>';
   }
   function wsPaintAutomation(root){
+    var now = new Date();
     var kpis = root.querySelector('#autoKpis');
     if(kpis){
       var on = WS.rules.filter(function(r){ return r.enabled; }).length;
@@ -1466,7 +1584,7 @@ a:hover{text-decoration:underline}
       kpis.innerHTML =
         '<div class="kpi"><label>启用规则</label><strong>' + on + '<small>/ ' + WS.rules.length + '</small></strong></div>' +
         '<div class="kpi"><label>今日运行</label><strong>' + todayRuns + '<small>次</small></strong></div>' +
-        '<div class="kpi"><label>下次运行</label><strong style="font-size:17px">' + wsEsc(wsNextHint()) + '</strong></div>';
+        '<div class="kpi"><label>下次运行</label><strong style="font-size:17px">' + wsEsc(wsNextHint(now)) + '</strong></div>';
     }
     var list = root.querySelector('#autoRules');
     if(list){
@@ -1474,10 +1592,10 @@ a:hover{text-decoration:underline}
         return '<div class="rule' + (r.enabled ? '' : ' off') + '">' +
           '<div class="rule-main"><div class="rule-name">' + wsEsc(r.name) + '</div>' +
           '<div class="rule-desc">' + wsEsc(r.desc || '') + '</div>' +
-          '<div class="rule-meta"><span class="tag">' + (r.trigger === 'cron' ? '定时' : '事件') + '</span>' +
-          '<span class="mono sub">' + wsEsc(r.expr) + '</span>' +
+          '<div class="rule-meta"><span class="tag">' + (ruleSchedule[r.action] != null ? '定时' : '事件') + '</span>' +
+          '<span class="mono sub">' + wsEsc(r.action === 'due-remind' ? '0 18 * * *' : r.expr) + '</span>' +
           '<span>上次：' + wsEsc(r.lastRun) + ' · ' + wsEsc(r.result) + '</span>' +
-          '<span>下次：' + wsEsc(r.next) + '</span></div></div>' +
+          '<span>下次：' + wsEsc(wsNextLabel(r, now)) + '</span></div></div>' +
           '<div class="rule-acts">' +
           '<button class="toggle' + (r.enabled ? ' on' : '') + '" data-act="rule-toggle" data-id="' + r.id + '" aria-label="开关规则"><i></i></button>' +
           '<button class="mini" data-act="rule-run" data-id="' + r.id + '">立即运行</button>' +
@@ -1493,84 +1611,99 @@ a:hover{text-decoration:underline}
           '<div class="lt">' + wsEsc(l.time) + '</div></div>';
       }).join('') : '<p class="note">还没有运行记录。点规则右侧的「立即运行」试试。</p>';
     }
-    var trend = root.querySelector('#autoTrend');
-    if(trend){
-      var days = [], k, c;
-      for(k = 6; k >= 0; k--){
-        days.push({ iso:wbISO(-k), n:0 });
-      }
-      WS.tasks.forEach(function(t){
-        if(t.status !== 'done' || !t.doneAt) return;
-        for(c = 0; c < days.length; c++) if(days[c].iso === t.doneAt) days[c].n++;
-      });
-      var max = 1;
-      days.forEach(function(d){ max = Math.max(max, d.n); });
-      trend.innerHTML = days.map(function(d){
-        var h = Math.max(6, Math.round(d.n / max * 100));
-        return '<div class="tb" title="' + wbMD(d.iso) + ' · 完成 ' + d.n + ' 项"><i style="height:' + h + '%"></i><span>' + wbMD(d.iso) + '</span></div>';
-      }).join('');
-    }
   }
-  function wsNextHint(){
-    var r1 = null, i;
-    for(i = 0; i < WS.rules.length; i++) if(WS.rules[i].action === 'weekly-report' && WS.rules[i].enabled) r1 = WS.rules[i];
-    if(r1) return '周五 18:00 · 周报';
-    for(i = 0; i < WS.rules.length; i++) if(WS.rules[i].enabled) return WS.rules[i].next || '—';
-    return '无启用规则';
+
+  function wsPaintTrend(trend){
+    var days = [], k, c;
+    for(k = 6; k >= 0; k--) days.push({ iso:wbISO(-k), n:0 });
+    WS.tasks.forEach(function(t){
+      if(t.status !== 'done' || !t.doneAt) return;
+      for(c = 0; c < days.length; c++) if(days[c].iso === t.doneAt) days[c].n++;
+    });
+    var max = Math.max(1, ...days.map(function(d){ return d.n; }));
+    trend.innerHTML = days.map(function(d){
+      var h = Math.max(6, Math.round(d.n / max * 100));
+      return '<div class="tb" title="' + wbMD(d.iso) + ' · 完成 ' + d.n + ' 项"><i style="height:' + h + '%"></i><span>' + wbMD(d.iso) + '</span></div>';
+    }).join('');
+  }
+
+  var ruleSchedule = { 'daily-plan':9, 'due-remind':18, 'weekly-report':18, escalate:10 };
+
+  function wsRanOn(r, date){
+    return r.lastRunAt && wbDateKey(new Date(r.lastRunAt)) === wbDateKey(date);
+  }
+
+  function wsNextRun(r, now){
+    if(!r.enabled || ruleSchedule[r.action] == null) return null;
+    var next = new Date(now);
+    next.setHours(ruleSchedule[r.action], 0, 0, 0);
+    if(wsRanOn(r, now)) next.setDate(next.getDate() + 1);
+    if(r.action === 'weekly-report') next.setDate(next.getDate() + (5 - next.getDay() + 7) % 7);
+    return next;
+  }
+
+  function wsNextLabel(r, now){
+    var next = wsNextRun(r, now);
+    if(!next) return r.enabled ? '未接入' : '暂停';
+    if(next <= now) return '待执行';
+    return (wbDateKey(next) === wbDateKey(now) ? '今天' : wbMD(wbDateKey(next))) + ' ' + wbPad(next.getHours()) + ':00';
+  }
+
+  function wsNextHint(now){
+    var next = WS.rules.map(function(rule){ return { rule:rule, date:wsNextRun(rule, now) }; })
+      .filter(function(item){ return item.date; }).sort(function(a, b){ return a.date - b.date; })[0];
+    return next ? wsNextLabel(next.rule, now) : '无定时规则';
   }
 
   function wsLog(rule, status, text, dur){
     WS.logs.unshift({ date:wbToday(), time:wsNow(), rule:rule.name, status:status || 'ok', dur:dur || '0.3s', text:text });
     if(WS.logs.length > 40) WS.logs.length = 40;
   }
-  function wsGeneratePlan(){
-    var s = wsActiveSession(); if(!s) return '没有可用会话';
+  function wsPlanBlocks(){
     var open = WS.tasks.filter(function(t){ return t.status !== 'done'; });
     var top = open.slice().sort(function(a, b){
-      var oa = wsIsOverdue(a) ? 0 : 1, ob = wsIsOverdue(b) ? 0 : 1;
-      if(oa !== ob) return oa - ob;
-      return String(a.due || '9').localeCompare(String(b.due || '9'));
+      return Number(wsIsOverdue(b)) - Number(wsIsOverdue(a)) ||
+        String(a.priority).localeCompare(String(b.priority)) ||
+        (a.due || '9').localeCompare(b.due || '9') || (a.at || '').localeCompare(b.at || '');
     }).slice(0, 3);
     var items = top.map(function(t){
-      return { title:t.title, owner:t.owner, priority:t.priority, due:t.due, at:t.at, tag:'来自今日计划' };
+      return { taskId:t.id, title:t.title, owner:t.owner, priority:t.priority, due:t.due, at:t.at };
     });
-    s.messages.push({ id:wsId(), role:'ai', time:wsNow(), blocks:[
-      { type:'tool', name:'读取看板与日程', status:'ok',
+    var blocks = [
+      { type:'tool', name:'读取看板任务', status:'ok',
         rows:[['未完成', open.length + ' 项'], ['今日到期', open.filter(function(t){ return t.due === wbToday(); }).length + ' 项'], ['逾期', open.filter(wsIsOverdue).length + ' 项']] },
-      { type:'text', text:'每日计划已生成：优先处理逾期项，再把 P0 放在上午。下面是建议的前三项。' },
-      { type:'proposal', title:'今日优先级', items:items }
-    ] });
-    s.meta = '刚刚 · 自动化';
-    return '生成今日计划，置顶 ' + items.length + ' 项';
+      { type:'text', text:items.length ? '今日计划已生成，按逾期、优先级和截止时间排列。' : '看板暂无未完成任务。' }
+    ];
+    if(items.length) blocks.push({ type:'proposal', title:'今日优先级', items:items });
+    return blocks;
   }
-  function wsGenerateWeekly(){
-    var s = wsActiveSession(); if(!s) return '没有可用会话';
-    var done = WS.tasks.filter(function(t){ return t.status === 'done'; }).length;
+
+  function wsWeeklyBlocks(){
+    var today = wbToday(), monday = wbISO(-((new Date().getDay() + 6) % 7));
+    var done = WS.tasks.filter(function(t){ return t.status === 'done' && t.doneAt >= monday && t.doneAt <= today; });
     var doing = WS.tasks.filter(function(t){ return t.status === 'doing'; }).length;
     var over = WS.tasks.filter(wsIsOverdue).length;
-    s.messages.push({ id:wsId(), role:'ai', time:wsNow(), blocks:[
-      { type:'tool', name:'汇总本周任务与自动化运行', status:'ok',
-        rows:[['已完成', done + ' 项'], ['进行中', doing + ' 项'], ['逾期', over + ' 项'], ['规则运行', WS.rules.reduce(function(n, r){ return n + (r.runs || 0); }, 0) + ' 次']] },
-      { type:'doc', title:'《本周周报（草稿）》', tag:'自动生成',
-        excerpt:'本周完成 ' + done + ' 项，进行中 ' + doing + ' 项，逾期 ' + over + ' 项。自动化规则覆盖每日计划、到期提醒、消息提取与周报生成；下周重点是把 /chat 与常驻调度接入 8090。' },
-      { type:'text', text:'周报草稿已生成，可直接复制或继续修改。' }
-    ] });
-    s.meta = '刚刚 · 自动化';
-    return '生成周报草稿 1 份';
+    var body = '本周完成 ' + done.length + ' 项，当前进行中 ' + doing + ' 项、逾期 ' + over + ' 项。';
+    if(done.length) body += '\n\n' + done.map(function(t){ return '· ' + t.title; }).join('\n');
+    return [
+      { type:'tool', name:'汇总本周任务', status:'ok', rows:[['完成', done.length + ' 项'], ['进行中', doing + ' 项'], ['逾期', over + ' 项']] },
+      { type:'doc', title:'《本周周报（草稿）》', tag:'本机草稿', body:body }
+    ];
   }
-  function wsRunRule(id){
-    var r = null, i;
-    for(i = 0; i < WS.rules.length; i++) if(WS.rules[i].id === id) r = WS.rules[i];
-    if(!r) return;
-    if(!r.enabled){ wbToast('规则已暂停，请先启用'); return; }
-    var res = '执行完成', status = 'ok';
-    if(r.action === 'daily-plan') res = wsGeneratePlan();
-    else if(r.action === 'weekly-report') res = wsGenerateWeekly();
-    else if(r.action === 'due-remind'){
+
+  function wsExecuteRule(r, now, automatic){
+    var result = '执行完成', status = 'ok', session = wsActiveSession();
+    if(r.action === 'daily-plan' || r.action === 'weekly-report'){
+      session.messages.push({ id:wsId(), role:'ai', time:wsNow(), source:'local',
+        blocks:r.action === 'daily-plan' ? wsPlanBlocks() : wsWeeklyBlocks() });
+      session.meta = '刚刚 · 自动化';
+      result = r.action === 'daily-plan' ? '已生成今日计划' : '已生成周报草稿';
+    } else if(r.action === 'due-remind'){
       var n = WS.tasks.filter(function(t){ return t.status !== 'done' && t.due === wbISO(1); }).length;
-      res = '提醒 ' + n + ' 项明天到期的任务';
+      result = '明天到期 ' + n + ' 项';
+      if(automatic && n) wbToast(result);
     } else if(r.action === 'extract-messages'){
-      status = 'skip'; res = '飞书未接入，跳过本次提取';
+      status = 'skip'; result = '飞书未接入，跳过本次提取';
     } else if(r.action === 'escalate'){
       var up = 0;
       WS.tasks.forEach(function(t){
@@ -1578,50 +1711,37 @@ a:hover{text-decoration:underline}
         if(t.priority === 'P2'){ t.priority = 'P1'; up++; }
         else if(t.priority === 'P1'){ t.priority = 'P0'; up++; }
       });
-      res = '升级 ' + up + ' 项逾期任务';
+      result = '升级 ' + up + ' 项逾期任务';
     }
-    r.lastRun = wsNow(); r.lastRunAt = new Date().toISOString();
-    r.result = res; r.runs = (r.runs || 0) + 1;
-    wsLog(r, status, res, '0.3s');
-    wsSave(); wsPaintAll();
-    wbToast('已运行：' + r.name);
+    r.lastRun = wsNow(); r.lastRunAt = now.toISOString();
+    r.result = result; r.runs = (r.runs || 0) + 1;
+    wsLog(r, status, result, automatic ? '自动' : '手动');
+    return result;
   }
+
+  function wsRunRule(id){
+    var rule = WS.rules.find(function(r){ return r.id === id; });
+    if(!rule) return;
+    if(!rule.enabled){ wbToast('规则已暂停，请先启用'); return; }
+    var result = wsExecuteRule(rule, new Date(), false);
+    wsSave(); wsPaintAll(); wbToast(result);
+  }
+
   function wsAutoTick(){
     var now = new Date();
-    var todayKey = wbToday();
-    WS.rules.forEach(function(r){
-      if(!r.enabled) return;
-      var ranToday = (r.lastRunAt || '').slice(0, 10) === todayKey;
-      var hour = now.getHours();
-      var due = false;
-      if(r.action === 'daily-plan' && hour >= 9) due = true;
-      if(r.action === 'weekly-report' && now.getDay() === 5 && hour >= 18) due = true;
-      if(r.action === 'escalate' && hour >= 10) due = true;
-      if(!due || ranToday) return;
-      var res = '执行完成', status = 'ok';
-      if(r.action === 'daily-plan') res = wsGeneratePlan();
-      else if(r.action === 'weekly-report') res = wsGenerateWeekly();
-      else if(r.action === 'escalate'){
-        var up = 0;
-        WS.tasks.forEach(function(t){
-          if(!wsIsOverdue(t)) return;
-          if(t.priority === 'P2'){ t.priority = 'P1'; up++; }
-          else if(t.priority === 'P1'){ t.priority = 'P0'; up++; }
-        });
-        res = '升级 ' + up + ' 项逾期任务';
-      }
-      r.lastRun = wsNow(); r.lastRunAt = now.toISOString(); r.result = res;
-      r.runs = (r.runs || 0) + 1;
-      wsLog(r, status, res + '（页面打开后补跑）', '自动');
+    var due = WS.rules.filter(function(rule){
+      var next = wsNextRun(rule, now);
+      return next && next <= now && !wsRanOn(rule, now);
     });
+    if(!due.length) return;
+    due.forEach(function(rule){ wsExecuteRule(rule, now, true); });
     wsSave(); wsPaintAll();
   }
 
-  /* ---------- 统一动作 ---------- */
   function wsPaintAll(){
     document.querySelectorAll('.wsblock').forEach(function(n){ if(n._paint) n._paint(); });
     document.querySelectorAll('.boardblock2').forEach(function(n){ if(n._paint) n._paint(); });
-    document.querySelectorAll('.automationblock').forEach(function(n){ if(n._paint) n._paint(); });
+    document.querySelectorAll('.automationblock, .boardtrend').forEach(function(n){ if(n._paint) n._paint(); });
     if(WV.drawer) wsRenderDrawer();
   }
 
@@ -1632,6 +1752,7 @@ a:hover{text-decoration:underline}
     if(act === 'sess-rename'){ wsRenameSession(ds.id); return; }
     if(act === 'mode'){ WV.mode = ds.mode; wsSave(); wsPaintAll(); return; }
     if(act === 'send'){ wsSend(); return; }
+    if(act === 'chat-retry'){ wsRetryChat(ds.id); return; }
     if(act === 'chip'){
       var cfg = wsCfg('workspace'), chip = cfg && cfg.chips ? cfg.chips[Number(ds.i)] : null;
       if(!chip) return;
@@ -1643,13 +1764,26 @@ a:hover{text-decoration:underline}
     }
     if(act === 'prop-add'){ wsAddProposal(ds.msg, Number(ds.bi), Number(ds.ii)); return; }
     if(act === 'prop-all'){ wsAddAllProposal(ds.msg, Number(ds.bi)); return; }
-    if(act === 'doc-copy'){
-      var f = wsFindMessage(ds.msg);
-      var blk = f && f.m.blocks ? f.m.blocks[Number(ds.bi)] : null;
-      if(blk) wsCopy(blk.title + '\n\n' + blk.excerpt);
+    if(act === 'doc-copy' || act === 'doc-save'){
+      var found = wsFindMessage(ds.msg), index = Number(ds.bi);
+      var doc = found && found.m.blocks && found.m.blocks[index];
+      if(!doc || doc.type !== 'doc') return;
+      if(act === 'doc-copy') wsCopy(doc.title + '\n\n' + wsDocBody(doc));
+      else wsSaveDocument(found, doc, index);
       return;
     }
-    if(act === 'doc-save'){ wbToast('已保存到本机文档列表（演示）'); return; }
+    if(act === 'doc-list'){
+      WV.drawer = 'documents'; wsShowDrawer(); return;
+    }
+    if(act === 'saved-doc-copy'){
+      var saved = WS.documents.find(function(doc){ return doc.id === ds.id; });
+      if(saved) wsCopy(saved.title + '\n\n' + saved.body);
+      return;
+    }
+    if(act === 'plan-task'){
+      if(wsFindTask(ds.id)){ show('board'); wsOpenDrawer(ds.id); }
+      return;
+    }
     if(act === 'task-open'){ wsOpenDrawer(ds.id); return; }
     if(act === 'task-status'){ wsMoveTask(ds.id, ds.status); return; }
     if(act === 'drawer-close'){ wsCloseDrawer(); return; }
@@ -1714,7 +1848,9 @@ a:hover{text-decoration:underline}
     } else if(b.kind === 'board'){
       node = renderBoardBlock(b);
     } else if(b.kind === 'automation'){
-      node = renderAutomationBlock(b);
+      node = renderAutomationBlock();
+    } else if(b.kind === 'boardtrend'){
+      node = renderCompletionTrendBlock();
     } else if(b.kind === 'agents'){
       node = renderAgentsBlock(b);
     } else if(b.kind === 'usage'){
@@ -2064,7 +2200,7 @@ a:hover{text-decoration:underline}
   /* ---- 键盘：Enter 发送消息 / 新增任务；Shift+Enter 换行 ---- */
   document.addEventListener('keydown', function(e){
     var id = e.target && e.target.id;
-    if(id === 'chatInput' && e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); wsSend(); }
+    if(id === 'chatInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229){ e.preventDefault(); wsSend(); }
     if(id === 'newTicket' && e.key === 'Enter'){ e.preventDefault(); wsAddTicket(); }
     if(e.key === 'Escape' && WV.drawer){ wsCloseDrawer(); }
   });
@@ -2117,8 +2253,11 @@ a:hover{text-decoration:underline}
      失败保持当前快照、不弹提示，不用手动点余额也会跟着变。 */
   setTimeout(function(){ refreshLive(true); }, 3000);
   setInterval(function(){ refreshLive(true); }, 120000);
-  /* 页面打开后补跑错过的定时规则（每日计划 / 周报 / 逾期升级） */
-  setTimeout(function(){ wsAutoTick(); }, 2500);
+  // Schedule checks while the app is open and when it returns from sleep or the background.
+  setTimeout(wsAutoTick, 2500);
+  setInterval(wsAutoTick, 30000);
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) wsAutoTick(); });
+  window.addEventListener('focus', wsAutoTick);
 })();
 </script>
 </body>
