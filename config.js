@@ -21,6 +21,8 @@
  *                 定时与事件规则、运行日志、近 7 天完成趋势
  *   signin   手动签到   { title } —— 调本机 8090 的 /signin?run=1，等价执行
  *                 signin.py auto；幂等（已签返回 ALREADY），执行后刷新指标
+ *   antigravity 汉化状态 { title } —— 调本机 8090 的 /antigravity：
+ *                 状态读取 / 检查更新 (?check=1&force=1) / 启动中文界面 (?launch=1)
  *   accounts 桌面账号管理
  *   usage-notes 用量来源与统计口径
  *   footnote 页脚说明   { text }
@@ -59,7 +61,9 @@ window.WB_CONFIG = {
         { id: 'signin', label: '签到控制台', title: '签到自动化控制台',
           desc: '签到日志、定时任务与成长中心待办；可导入日志刷新，也可点「立即执行签到」手动补跑' },
         { id: 'metrics', label: 'AI 仪表盘', title: 'AI 仪表盘 · 多 Agent 额度与模型用量',
-          desc: 'WorkBuddy / Codex / Trae 真实额度，以及跨所有模型的近 7/30 天用量与全量模型分布' }
+          desc: 'WorkBuddy / Codex / Trae 真实额度，以及跨所有模型的近 7/30 天用量与全量模型分布' },
+        { id: 'antigravity', label: 'Antigravity 汉化', title: 'Google Antigravity 汉化',
+          desc: '本机汉化补丁状态、云端 Release 检查更新与一键启动中文界面' }
       ]
     },
     {
@@ -129,6 +133,34 @@ window.WB_CONFIG = {
         ]},
         { kind: 'signin', title: '手动执行签到脚本' },
         { kind: 'footnote', text: '签到快照可用「导入日志」刷新，也可点「立即执行签到」手动补跑；AI 仪表盘读本机 8090 实时数据。' }
+      ]
+    },
+
+    {
+      id: 'antigravity',
+      blocks: [
+        { kind: 'metrics', cols: 4, items: [
+          { id: 'agy-client', label: '客户端版本', value: '—' },
+          { id: 'agy-patch',  label: '本地补丁',   value: '—' },
+          { id: 'agy-latest', label: '云端最新',   value: '—' },
+          { id: 'agy-mode',   label: '汉化模式',   value: '—' }
+        ]},
+        { kind: 'antigravity', title: '汉化补丁 · 检查更新' },
+        { kind: 'cards', cols: 2, cards: [
+          { title: '安装与运行', lines: [
+            '项目：antigravity-cn-community/Antigravity-Chinese-Localization',
+            { t: '本机目录：~/.gemini/antigravity/scratch/Antigravity-Chinese-Localization', cls: 'mono sub' },
+            { t: '日常启动：node localize.js --launch-signed（需保持启动窗口打开）', cls: 'sub' },
+            { t: '控制中心：node localize.js（127.0.0.1:3388），可下载/还原汉化包', cls: 'sub' }
+          ]},
+          { title: '安全与更新口径', kv: [
+            { k: '官方 app.asar',      v: '只读不改',   badge: 'ok' },
+            { k: 'Google 代码签名',    v: '保留',       badge: 'ok' },
+            { k: '云端检查',           v: '仅读 Release', mono: true },
+            { k: '仅本机回环可调',     v: '127.0.0.1',  mono: true }
+          ], note: '检查更新只查询 GitHub 最新 Release 并比对版本号，不下载、不覆盖、不重启客户端。' }
+        ]},
+        { kind: 'footnote', text: '数据来自本机 8090 的 /antigravity：本地状态由 localize.js --check-status 读取，云端版本复用补丁自带的 release-manager.js（API 失败走网页重定向兜底）。' }
       ]
     },
 

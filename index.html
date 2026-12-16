@@ -276,6 +276,16 @@ a:hover{text-decoration:underline}
 .signinbox .btn{min-width:150px}
 .signinbox .stamp{font-size:12px;color:var(--sub)}
 #signinHint{min-height:18px}
+/* Antigravity 汉化状态块 */
+.agybox .btn{min-width:132px}
+.agybox .stamp{font-size:12px;color:var(--sub)}
+.agyfacts{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 10px}
+.agyfacts .pill{font-size:11.5px;padding:4px 9px;margin:0;cursor:default}
+.agyfacts .pill.on{background:var(--accent-soft);color:var(--accent)}
+.agyfacts .pill.warn{background:rgba(245,158,11,.16);color:#f59e0b}
+.agybox .row{flex-wrap:wrap}
+#agyHint{min-height:18px;overflow-wrap:anywhere}
+.agycmd{font-size:11.5px;color:var(--sub);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;margin-top:8px}
 .vault-layout{display:grid;grid-template-columns:minmax(160px,.65fr) minmax(0,1.35fr);gap:14px}
 .vault-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .vault-header h3{margin:0}
@@ -668,7 +678,65 @@ a:hover{text-decoration:underline}
     return s;
   }
   function wsSave(){
-    try{ localStorage.setItem(WS_KEY, JSON.stringify(WS)); return true; }catch(e){ return false; }
+    try{ localStorage.setItem(WS_KEY, JSON.stringify(WS)); wbBoardPush(); return true; }catch(e){ return false; }
+  }
+
+  /* ---- 看板服务端同步（8090 /board → ~/.workbuddy/board.json） ----
+     localStorage 仍是页面主存储（离线可用）；8090 是人和 Agent 共用的一份。
+     本地任何保存后防抖全量推上去；每 20s 拉一次，仅服务端版本更新时才覆盖本地。
+     首次接入若两端都有任务，按 id 合并（服务端优先），避免任何一边被清空。 */
+  var WB_BOARD_URL = 'http://127.0.0.1:8090/board';
+  var WB_SYNC_KEY = 'wb-board-sync';
+  var wbSync = { lastRemote:'', pushTimer:0, pulling:false, applying:false };
+  try{ wbSync.lastRemote = localStorage.getItem(WB_SYNC_KEY) || ''; }catch(e){}
+  function wbBoardPush(){
+    if(wbSync.applying) return;
+    clearTimeout(wbSync.pushTimer);
+    wbSync.pushTimer = setTimeout(function(){
+      try{
+        fetch(WB_BOARD_URL, { method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({ op:'replace', tasks: WS.tasks || [] }) })
+          .then(function(r){ return r.json(); })
+          .then(function(d){
+            if(d && d.ok){
+              wbSync.lastRemote = d.updated_at || '';
+              try{ localStorage.setItem(WB_SYNC_KEY, wbSync.lastRemote); }catch(e){}
+            }
+          })
+          .catch(function(){});
+      }catch(e){}
+    }, 400);
+  }
+  function wbBoardPull(){
+    if(wbSync.pulling || document.hidden) return;
+    wbSync.pulling = true;
+    fetch(WB_BOARD_URL).then(function(r){ return r.json(); }).then(function(d){
+      wbSync.pulling = false;
+      if(!d || !d.ok || !Array.isArray(d.tasks)) return;
+      if(!d.updated_at && !d.tasks.length){
+        if(WS.tasks && WS.tasks.length) wbBoardPush();  // 服务端为空：本地首次迁移上去
+        return;
+      }
+      if((d.updated_at || '') === wbSync.lastRemote) return;  // 无变化（含自己刚推的）
+      var seenBefore = !!wbSync.lastRemote;
+      var incoming = d.tasks;
+      if(!seenBefore && WS.tasks && WS.tasks.length){
+        var ids = {};
+        incoming.forEach(function(t){ if(t && t.id) ids[t.id] = 1; });
+        incoming = incoming.concat(WS.tasks.filter(function(t){
+          return !(t && t.id && ids[t.id]);
+        }));
+      }
+      wbSync.applying = true;
+      WS.tasks = incoming;
+      wsSave();
+      wbSync.applying = false;
+      wbSync.lastRemote = d.updated_at || '';
+      try{ localStorage.setItem(WB_SYNC_KEY, wbSync.lastRemote); }catch(e){}
+      if(!seenBefore) wbBoardPush();  // 合并结果回推服务端
+      wsPaintAll();
+      wbToast('看板已同步最新任务');
+    }).catch(function(){ wbSync.pulling = false; });
   }
 
   var WB_PRI = { '高':'P1', '中':'P2', '低':'P3' };
@@ -1830,6 +1898,140 @@ a:hover{text-decoration:underline}
     return node;
   }
 
+  /* ---- Antigravity 汉化：本机状态 + 检查更新 + 启动中文界面 ---- */
+  var AGY_ENDPOINT = 'http://127.0.0.1:8090/antigravity';
+  function agyEsc(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; });
+  }
+  function agySet(id, v){ var e = document.getElementById(id); if(e) e.textContent = v || '—'; }
+
+  function agyPaint(o){
+    var n = document.querySelector('.agybox');
+    if(!n || !o) return;
+    var s = o.status || {}, l = o.latest || {};
+    agySet('agy-client', s.client_version || '—');
+    agySet('agy-patch', s.patch_version || '—');
+    agySet('agy-latest', l.tag || '—');
+    agySet('agy-mode', s.signature_kept === true ? '免改包'
+      : (s.is_localized ? '完整汉化' : '—'));
+    var facts = n.querySelector('#agyFacts');
+    if(facts){
+      var f = [
+        ['官方签名', s.signature_kept === true ? '保留' : (s.signature_kept === false ? '已替换' : '未知'),
+          s.signature_kept ? 'on' : 'warn'],
+        ['补丁匹配', s.patch_match === true ? '匹配' : (s.patch_match === false ? '不匹配' : '未知'),
+          s.patch_match ? 'on' : 'warn'],
+        ['中文启动器', s.launch_running ? '运行中' : '未运行', s.launch_running ? 'on' : ''],
+        ['控制中心 3388', s.center_online ? '在线' : '离线', s.center_online ? 'on' : ''],
+        ['模式', s.mode || '—', ''],
+        ['补丁来源', s.patch_source || '—', '']
+      ];
+      facts.innerHTML = f.map(function(x){
+        return '<span class="pill ' + x[2] + '">' + agyEsc(x[0]) + '：' + agyEsc(x[1]) + '</span>';
+      }).join('');
+    }
+    var stamp = document.getElementById('agyStamp');
+    if(stamp) stamp.textContent = l.checked_at
+      ? '云端检查于 ' + l.checked_at + (l.cached ? '（缓存）' : '') : '尚未检查云端版本';
+    var hint = document.getElementById('agyHint');
+    if(hint) hint.textContent = o.update_hint || '状态已更新';
+    var rel = document.getElementById('agyRelease');
+    if(rel && o.release_url) rel.href = o.release_url;
+    var cmd = document.getElementById('agyCmd');
+    if(cmd && s.command) cmd.textContent = s.command;
+    var e2 = document.getElementById('agyError');
+    if(e2){ e2.textContent = s.error || ''; e2.style.display = s.error ? 'block' : 'none'; }
+    return o;
+  }
+
+  function renderAntigravityBlock(b){
+    var node = el('div', 'card agybox');
+    node.appendChild(el('h3', null, b.title || 'Antigravity 汉化补丁'));
+    node.appendChild(el('p', 'line',
+      '状态与更新检查都走本机 8090 服务，读取你已安装的 antigravity-cn-community/Antigravity-Chinese-Localization。'));
+    var facts = el('div', 'agyfacts'); facts.id = 'agyFacts'; node.appendChild(facts);
+    var row = el('div', 'row'); row.style.marginTop = '10px';
+    var chk = el('button', 'btn primary', '检查更新'); chk.dataset.act = 'agy-check';
+    var lch = el('button', 'btn', '启动中文界面'); lch.dataset.act = 'agy-launch';
+    var rel = el('a', 'btn', '查看 Release'); rel.id = 'agyRelease';
+    rel.href = 'https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest';
+    rel.target = '_blank'; rel.rel = 'noopener';
+    var stamp = el('span', 'stamp'); stamp.id = 'agyStamp'; stamp.textContent = '尚未检查云端版本';
+    row.appendChild(chk); row.appendChild(lch); row.appendChild(rel); row.appendChild(stamp);
+    node.appendChild(row);
+    var hint = el('p', 'note'); hint.id = 'agyHint'; node.appendChild(hint);
+    var cmd = el('div', 'agycmd'); cmd.id = 'agyCmd';
+    cmd.textContent = 'cd /Users/jue/.gemini/antigravity/scratch/Antigravity-Chinese-Localization && node localize.js --launch-signed';
+    node.appendChild(cmd);
+    var err = el('p', 'note'); err.id = 'agyError'; err.style.display = 'none'; node.appendChild(err);
+    return node;
+  }
+
+  /* 只读加载：不联网、不启动，仅取本机状态与缓存的云端检查结果 */
+  function agyLoad(){
+    var n = document.querySelector('.agybox'); if(!n) return;
+    var hint = document.getElementById('agyHint');
+    if(hint) hint.textContent = '正在读取本机汉化状态 ...';
+    fetch(AGY_ENDPOINT)
+      .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(agyPaint)
+      .catch(function(e){
+        if(hint) hint.textContent = '无法连接本机 8090：' + e.message +
+          '（确认 com.jue.codex-eink 服务在运行）';
+      });
+  }
+
+  /* 检查更新：强制查询云端最新 Release，与本地补丁版本比对 */
+  function agyCheck(){
+    var btn = document.querySelector('[data-act="agy-check"]');
+    var hint = document.getElementById('agyHint');
+    if(!btn || btn.disabled) return;
+    var label = btn.textContent;
+    btn.disabled = true; btn.textContent = '检查中 ...';
+    if(hint) hint.textContent = '正在向 GitHub 查询最新 Release（最长约 2 分钟）...';
+    fetch(AGY_ENDPOINT + '?check=1&force=1')
+      .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(o){
+        btn.disabled = false; btn.textContent = label;
+        agyPaint(o);
+        var l = o.latest || {};
+        if(hint) hint.textContent = (o.update_hint || '检查完成') +
+          (l.checked_at ? ' · 检查于 ' + l.checked_at : '') +
+          (l.source ? ' · ' + (l.source === 'api' ? 'GitHub API' : '网页 / 重定向兜底') : '') +
+          (o.has_update ? ' · 点「查看 Release」下载新版' : '');
+      })
+      .catch(function(e){
+        btn.disabled = false; btn.textContent = label;
+        if(hint) hint.textContent = '检查更新失败：' + e.message;
+      });
+  }
+
+  /* 启动中文界面：等价于终端里的 --launch-signed，服务端会拒绝重复启动 */
+  function agyLaunch(){
+    var btn = document.querySelector('[data-act="agy-launch"]');
+    var hint = document.getElementById('agyHint');
+    if(!btn || btn.disabled) return;
+    var label = btn.textContent;
+    btn.disabled = true; btn.textContent = '启动中 ...';
+    if(hint) hint.textContent = '正在启动 --launch-signed 中文界面 ...';
+    fetch(AGY_ENDPOINT + '?launch=1')
+      .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(o){
+        btn.disabled = false; btn.textContent = label;
+        agyPaint(o);
+        var r = o.launch || {};
+        if(hint) hint.textContent = r.launched
+          ? '中文界面已启动（PID ' + r.pid + '）· 日志 ' + r.log
+          : (r.already_running ? '中文启动器已在运行，无需重复启动'
+             : '启动失败：' + (r.reason || '未知原因'));
+      })
+      .catch(function(e){
+        btn.disabled = false; btn.textContent = label;
+        if(hint) hint.textContent = '启动失败：' + e.message;
+      });
+  }
+
   function renderBlock(b){
     var node;
     if(b.kind === 'metrics'){
@@ -1861,6 +2063,8 @@ a:hover{text-decoration:underline}
       node = window.WB_ACCOUNTS.create();
     } else if(b.kind === 'signin'){
       node = renderSigninBlock(b);
+    } else if(b.kind === 'antigravity'){
+      node = renderAntigravityBlock(b);
     } else if(b.kind === 'footnote'){
       node = el('p', 'note', b.text);
     } else {
@@ -1903,6 +2107,7 @@ a:hover{text-decoration:underline}
     document.getElementById('pageTitle').textContent = meta.title;
     document.getElementById('pageDesc').textContent = meta.desc;
     window.WB_ACCOUNTS.setVisible(name === 'accounts');
+    if(name === 'antigravity') agyLoad();
     try{ localStorage.setItem('wb-view', name); }catch(e){}
   }
 
@@ -2104,6 +2309,8 @@ a:hover{text-decoration:underline}
     var act = t.closest && t.closest('[data-act]');
     if(act){
       if(act.dataset.act === 'signin-run'){ runSigninNow(); return; }
+      if(act.dataset.act === 'agy-check'){ agyCheck(); return; }
+      if(act.dataset.act === 'agy-launch'){ agyLaunch(); return; }
       if(act.dataset.act === 'task-open' && wbSuppressClick){ wbSuppressClick = false; return; }
       wsAction(act.dataset.act, act.dataset); return;
     }
@@ -2253,6 +2460,12 @@ a:hover{text-decoration:underline}
      失败保持当前快照、不弹提示，不用手动点余额也会跟着变。 */
   setTimeout(function(){ refreshLive(true); }, 3000);
   setInterval(function(){ refreshLive(true); }, 120000);
+  /* Antigravity 汉化页：打开时读一次本机状态，切到该页时再读一次（不联网、不启动） */
+  setTimeout(agyLoad, 1200);
+  /* 看板与 8090 服务端同步：启动后拉一次（本地非空且服务端为空时自动迁移上去），
+     之后每 20s 轮询，Agent 通过 MCP 改动的任务会出现在页面上。 */
+  setTimeout(wbBoardPull, 1200);
+  setInterval(wbBoardPull, 20000);
   // Schedule checks while the app is open and when it returns from sleep or the background.
   setTimeout(wsAutoTick, 2500);
   setInterval(wsAutoTick, 30000);

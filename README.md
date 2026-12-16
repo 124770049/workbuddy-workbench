@@ -9,6 +9,7 @@
 | --- | --- |
 | 签到控制台 | 本机自动签到日志、定时任务、成长中心待办（可导入日志，也可点「立即执行签到」手动补跑） |
 | **AI 仪表盘** | 三个 Agent 真实额度 + 近 7/30 天用量 + 全量模型分布 |
+| **Antigravity 汉化** | Google Antigravity 汉化补丁的本机状态、云端 Release 检查更新、一键启动中文界面 |
 | AI 工作台 / Harness | 三栏工作台：会话列表 + 对话区 + 上下文；会话、提取待办、文档、今日计划和周报。自动化规则与日志可在本页展开 |
 | Agent 任务看板 | 待办 / 进行中 / 待验收 / 已完成四列；拖拽、筛选、搜索、详情抽屉（子任务与执行记录）、自然语言新增、近 7 天完成趋势 |
 | 个人起始页 | 焦点、待办、日程（焦点与勾选存本机） |
@@ -74,6 +75,7 @@ open index.html                  # 浏览器直接预览（config.js 是外链�
 | `config.js` | **唯一配置源**：菜单、视图、指标、卡片、文案都在这里 |
 | `account-vault.js` | 账号管理界面及桌面消息接口 |
 | `desktop/` | macOS WebView、钥匙串与 TOTP 实现 |
+| `server/` | 可选 8090 `/chat` 模型代理端点（`chat_endpoint.py` + 补丁）和 `mcp_server.py`（把 8090 的查询与看板封装成 MCP 工具，供 Orca / Codex / Claude Code 调用，依赖装在 `server/.venv-mcp`） |
 | `live.example.js` | 脱敏示例数据快照，clone 后复制成 `live.js` |
 | `live.js` | `sync-live.py` 生成的本机真实数据（不提交） |
 | `sync-live.py` | 汇总 8090 服务、签到日志、只读余额、WAL 活跃状态、模型用量 |
@@ -94,7 +96,7 @@ open index.html                  # 浏览器直接预览（config.js 是外链�
 
 ## 数据链路
 
-四个本机端点（由 `codex-eink` 的 8090 服务提供，已开启 CORS 与 Private-Network 预检头）：
+本机端点（由 `codex-eink` 的 8090 服务提供，已开启 CORS 与 Private-Network 预检头）：
 
 | 端点 | 数据 |
 | --- | --- |
@@ -103,7 +105,20 @@ open index.html                  # 浏览器直接预览（config.js 是外链�
 | `/workbuddy?live=1` | 签到日志明细 + 只读实时余额 |
 | `/usage` | 跨 Agent 用量与模型分布（`?refresh=1` 强制重新采集） |
 | `/signin?run=1` | 手动执行 `signin.py auto`；不带 `?run=1` 只返回说明，不执行 |
+| `/antigravity` | 汉化补丁本机状态（客户端/补丁版本、免改包模式、进程与签名）；`?check=1` 查云端最新 Release，`&force=1` 跳过 5 分钟缓存，`?launch=1` 启动 `--launch-signed`。仅回环可调，不下载、不覆盖客户端 |
+| `/board` | 任务看板持久化（`~/.workbuddy/board.json`）。GET 读全量；POST `{op:replace/add/update/remove}` 写，仅回环可调，CORS 仅此路径放行 POST |
 | `POST /chat` | 可选的模型代理。桌面端通过回环地址和独立访问密钥调用，返回 `text/event-stream` |
+
+## 多 Agent 协同（Orca + MCP）
+
+整体架构：**Orca 做编排层**（多 Agent 调度、worktree 隔离），**`server/mcp_server.py` 做薄薄一层工具桥**，把 8090 服务的能力封装成 MCP 工具；工作台页面与 Agent 共享同一份数据。
+
+- MCP server 用独立 venv 运行：`server/.venv-mcp/bin/python server/mcp_server.py`（首次：`/usr/local/bin/python3 -m venv server/.venv-mcp && server/.venv-mcp/bin/pip install "mcp<2"`）。
+- 只读工具：`wb_codex_quota` / `wb_trae_usage` / `wb_workbuddy_status` / `wb_usage_stats` / `wb_board_list`；写工具：`wb_board_add` / `wb_board_update` / `wb_board_remove`（改 `~/.workbuddy/board.json`）。
+- 注册进 Codex CLI：`codex mcp add workbuddy -- <repo>/server/.venv-mcp/bin/python <repo>/server/mcp_server.py`；只读工具已在 `~/.codex/config.toml` 配置 `approval_mode = "approve"`，**写工具保持默认每次询问**。
+- 看板同步：`index.html` 保存任务后防抖全量 POST 到 8090 `/board`，每 20s 轮询拉取；服务端为空的首次启动会把本地任务迁移上去。Agent 通过 MCP 写看板，页面 20s 内自动出现；本地离线时回退 localStorage。
+- 注意：Codex 会话启动时会缓存 MCP 工具列表，**新增工具后要新开一个会话**才能看到。
+
 
 如需在线模型，按 `server/chat_endpoint.py` 顶部注释部署 `chat_endpoint.py` 和 `codex_eink_chat.patch`。参照 `server/chat.example.json` 配置 `~/.workbuddy/chat.json`，保留已有模型设置，新增独立的 `access_token`（可用 `openssl rand -hex 32` 生成），并用 `chmod 600 ~/.workbuddy/chat.json` 限制读取权限。重启 8090 后，可在 Workbench.app 选择「在线模型」。
 
@@ -121,6 +136,8 @@ open index.html                  # 浏览器直接预览（config.js 是外链�
 页面默认展示打包时的快照（离线可用），点仪表盘「刷新」并行请求四个端点；用量模块另有「重新采集」按钮强制重扫本机会话记录。刷新后任务看板顶部的「活跃 Agent」也会跟着 `WB_LIVE.agents` 同步。
 
 **手动签到按钮**不是演示交互：前端 fetch 本机 8090 的 `/signin?run=1`，服务端用与 `workbuddy-auto-signin.plist` 相同的环境变量（`SSL_CERT_FILE`、`PYTHONIOENCODING`、工作目录）执行 `signin.py auto`，并把 stdout 的 JSON 行追加回 `/tmp/workbuddy-auto-signin.out`，再返回最新日志供页面更新指标。安全约束：仅 `127.0.0.1` / `::1` 可调用（其它地址 403）、`?run=1` 才执行、服务端带并发锁与 480s 超时；脚本自身幂等，今日已签返回 `ALREADY`。执行需要 8090 服务在线——纯静态 HTML 无法直接运行本地脚本。
+
+**Antigravity 汉化页**同样不是静态展示：本机状态由服务端执行 `node localize.js --check-status` 读取（客户端版本、`app.asar` 是否被汉化、本地 `app.asar.ready` 补丁是否匹配），并探测 `--launch-signed` 进程与 3388 控制中心；「检查更新」调补丁自带的 `release-manager.js` 的 `checkLatestRelease()`（GitHub API 失败走网页重定向兜底，Python 侧还有一层解析兜底），只比对版本、不下载也不覆盖任何文件；「启动中文界面」等价于终端里的 `node localize.js --launch-signed`，服务端会拒绝重复启动，日志写 `/tmp/wb-antigravity-launch.log`。三个动作都仅回环可调，云端查询结果缓存 5 分钟，`?force=1` 可强制刷新。
 
 ## 隐私 / 不要提交
 
@@ -146,5 +163,6 @@ git push
 - 看板看起来还是旧的三列：确认正在运行新版本。新版本会自动迁移 `wb-workspace-v1`，现有编辑保存在 `wb-workspace-v2`
 - 刷新失败：确认 8090 服务在运行且带 CORS 头；离线时自动显示打包快照
 - 点「立即执行签到」提示无法连接：按钮依赖 8090 服务，用 `launchctl kickstart -k gui/501/com.jue.codex-eink` 重启后再试；端点仅本机回环可调
+- 「检查更新」报云端检查失败：GitHub API 常被限流，端点会自动走网页重定向兜底；仍失败时看 `/tmp/wb-antigravity-launch.log` 或稍后重试，页面会保留上一次成功的版本信息
 - 打包后还是旧内容：`config.js` 改动必须 `./build.sh --app` 重新打包
 - 找不到 zstd：`brew install zstd`；缺它只会让 Codex 归档模型名不可用，用量仍按 turn 统计
