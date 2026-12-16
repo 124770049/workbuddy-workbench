@@ -21,8 +21,12 @@
  *                 定时与事件规则、运行日志、近 7 天完成趋势
  *   signin   手动签到   { title } —— 调本机 8090 的 /signin?run=1，等价执行
  *                 signin.py auto；幂等（已签返回 ALREADY），执行后刷新指标
+ *   launcher  快捷启动 { title } —— 调本机 8090 的 /launch：
+ *                 只读列出白名单内的本机 Agent（安装、版本、运行中），
+ *                 点「启动」走 ?open=<id>；命令由服务端固定，页面只传 id
  *   antigravity 汉化状态 { title } —— 调本机 8090 的 /antigravity：
- *                 状态读取 / 检查更新 (?check=1&force=1) / 启动中文界面 (?launch=1)
+ *                 状态读取 / 检查更新 (?check=1&force=1) / 启动中文界面 (?launch=1)；
+ *                 已迁入「快捷启动」视图，不再单独占一个菜单项
  *   accounts 桌面账号管理
  *   usage-notes 用量来源与统计口径
  *   footnote 页脚说明   { text }
@@ -62,8 +66,8 @@ window.WB_CONFIG = {
           desc: '签到日志、定时任务与成长中心待办；可导入日志刷新，也可点「立即执行签到」手动补跑' },
         { id: 'metrics', label: 'AI 仪表盘', title: 'AI 仪表盘 · 多 Agent 额度与模型用量',
           desc: 'WorkBuddy / Codex / Trae 真实额度，以及跨所有模型的近 7/30 天用量与全量模型分布' },
-        { id: 'antigravity', label: 'Antigravity 汉化', title: 'Google Antigravity 汉化',
-          desc: '本机汉化补丁状态、云端 Release 检查更新与一键启动中文界面' }
+        { id: 'launcher', label: '快捷启动', title: '快捷启动 · 本机 Agent 入口',
+          desc: '一键打开 WorkBuddy / Codex / Trae / 豆包 / Antigravity；含汉化补丁状态、检查更新与中文界面启动' }
       ]
     },
     {
@@ -137,20 +141,22 @@ window.WB_CONFIG = {
     },
 
     {
-      id: 'antigravity',
+      id: 'launcher',
       blocks: [
         { kind: 'metrics', cols: 4, items: [
-          { id: 'agy-client', label: '客户端版本', value: '—' },
-          { id: 'agy-patch',  label: '本地补丁',   value: '—' },
-          { id: 'agy-latest', label: '云端最新',   value: '—' },
-          { id: 'agy-mode',   label: '汉化模式',   value: '—' }
+          { id: 'lc-installed', label: '已装入口', value: '—' },
+          { id: 'lc-running',   label: '运行中',   value: '—' },
+          { id: 'agy-latest',   label: '云端最新', value: '—' },
+          { id: 'agy-mode',     label: '汉化模式', value: '—' }
         ]},
-        { kind: 'antigravity', title: '汉化补丁 · 检查更新' },
+        { kind: 'launcher', title: '快捷启动 · Agent 入口' },
+        { kind: 'antigravity', title: 'Antigravity 汉化 · 检查更新与启动' },
         { kind: 'cards', cols: 2, cards: [
-          { title: '安装与运行', lines: [
-            '项目：antigravity-cn-community/Antigravity-Chinese-Localization',
+          { title: '启动与汉化口径', lines: [
+            '启动命令由 8090 服务端白名单固定，页面只传 Agent id，不接受任意命令。',
+            { t: '汉化项目：antigravity-cn-community/Antigravity-Chinese-Localization', cls: 'sub' },
             { t: '本机目录：~/.gemini/antigravity/scratch/Antigravity-Chinese-Localization', cls: 'mono sub' },
-            { t: '日常启动：node localize.js --launch-signed（需保持启动窗口打开）', cls: 'sub' },
+            { t: '中文界面：node localize.js --launch-signed（需保持启动窗口打开）', cls: 'sub' },
             { t: '控制中心：node localize.js（127.0.0.1:3388），可下载/还原汉化包', cls: 'sub' }
           ]},
           { title: '安全与更新口径', kv: [
@@ -160,7 +166,7 @@ window.WB_CONFIG = {
             { k: '仅本机回环可调',     v: '127.0.0.1',  mono: true }
           ], note: '检查更新只查询 GitHub 最新 Release 并比对版本号，不下载、不覆盖、不重启客户端。' }
         ]},
-        { kind: 'footnote', text: '数据来自本机 8090 的 /antigravity：本地状态由 localize.js --check-status 读取，云端版本复用补丁自带的 release-manager.js（API 失败走网页重定向兜底）。' }
+        { kind: 'footnote', text: '状态来自本机 8090 的 /launch 与 /antigravity：安装与进程由服务端 pgrep 探测，云端版本复用补丁自带的 release-manager.js（API 失败走网页重定向兜底）。' }
       ]
     },
 

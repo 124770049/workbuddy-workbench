@@ -286,6 +286,31 @@ a:hover{text-decoration:underline}
 .agybox .row{flex-wrap:wrap}
 #agyHint{min-height:18px;overflow-wrap:anywhere}
 .agycmd{font-size:11.5px;color:var(--sub);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;margin-top:8px}
+/* 快捷启动：白名单 Agent 卡片 */
+.lcbox .stamp{font-size:12px;color:var(--sub)}
+.lcbox .row{flex-wrap:wrap}
+.lcstat{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 12px}
+.lcstat .pill{font-size:11.5px;padding:4px 9px;margin:0;cursor:default}
+.lcstat .pill.on{background:var(--ok-soft);color:var(--ok)}
+.lcgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.lccard{border:1px solid var(--border);border-radius:10px;padding:12px 13px;background:var(--muted);display:flex;flex-direction:column;gap:9px;min-width:0}
+.lchead{display:flex;align-items:center;gap:9px;min-width:0}
+.lcbadge{flex:0 0 34px;width:34px;height:34px;border-radius:9px;display:grid;place-items:center;font-size:12px;font-weight:600;background:var(--accent-soft);color:var(--accent)}
+.lccard[data-tone="teal"] .lcbadge{background:var(--ok-soft);color:var(--ok)}
+.lccard[data-tone="orange"] .lcbadge{background:var(--warn-soft);color:var(--warn)}
+.lccard[data-tone="purple"] .lcbadge{background:var(--accent-soft);color:var(--accent)}
+.lchead .lctxt{min-width:0;flex:1}
+.lchead strong{display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lchead small{display:block;font-size:11px;color:var(--sub)}
+.lcstate{font-size:11px;padding:3px 8px;border-radius:6px;background:var(--surface);color:var(--sub);white-space:nowrap}
+.lcstate.on{background:var(--ok-soft);color:var(--ok)}
+.lcstate.off{background:var(--warn-soft);color:var(--warn)}
+.lcdetail{font-size:12px;color:var(--sub);margin:0;overflow-wrap:anywhere}
+.lcfoot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:auto}
+.lccmd{font-size:11px;color:var(--sub);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;flex:1;min-width:0}
+#lcHint{min-height:18px;overflow-wrap:anywhere}
+@media(max-width:1200px){.lcgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.lcgrid{grid-template-columns:repeat(1,minmax(0,1fr))}}
 .vault-layout{display:grid;grid-template-columns:minmax(160px,.65fr) minmax(0,1.35fr);gap:14px}
 .vault-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .vault-header h3{margin:0}
@@ -1898,6 +1923,97 @@ a:hover{text-decoration:underline}
     return node;
   }
 
+  /* ---- 快捷启动：本机 Agent 白名单入口（状态 + 启动） ---- */
+  var LAUNCH_ENDPOINT = 'http://127.0.0.1:8090/launch';
+  function lcSet(id, v){ var e = document.getElementById(id); if(e) e.textContent = v || '—'; }
+
+  function renderLauncherBlock(b){
+    var node = el('div', 'card lcbox');
+    node.appendChild(el('h3', null, b.title || '快捷启动 · Agent 入口'));
+    node.appendChild(el('p', 'line',
+      '点击「启动」会通过本机 8090 服务的 /launch?open=<id> 打开应用；命令由服务端固定白名单生成，页面只传 id。'));
+    var stat = el('div', 'lcstat'); stat.id = 'lcStat'; node.appendChild(stat);
+    var grid = el('div', 'lcgrid'); grid.id = 'lcGrid'; node.appendChild(grid);
+    var row = el('div', 'row'); row.style.marginTop = '12px';
+    var rf = el('button', 'btn', '刷新状态'); rf.dataset.act = 'launcher-refresh';
+    var stamp = el('span', 'stamp'); stamp.id = 'lcStamp'; stamp.textContent = '尚未读取本机状态';
+    row.appendChild(rf); row.appendChild(stamp); node.appendChild(row);
+    var hint = el('p', 'note'); hint.id = 'lcHint'; node.appendChild(hint);
+    return node;
+  }
+
+  function launcherPaint(o){
+    var grid = document.getElementById('lcGrid');
+    if(!grid || !o) return;
+    var ag = o.agents || [];
+    lcSet('lc-installed', String(o.installed == null ? ag.length : o.installed));
+    lcSet('lc-running', String(o.running == null ? 0 : o.running));
+    lcSet('lcStamp', o.fetched_at ? '状态于 ' + o.fetched_at : '—');
+    var st = document.getElementById('lcStat');
+    if(st){
+      st.innerHTML = [
+        ['入口', o.total == null ? ag.length : o.total, ''],
+        ['已安装', o.installed == null ? 0 : o.installed, 'on'],
+        ['运行中', o.running == null ? 0 : o.running, 'on']
+      ].map(function(x){
+        return '<span class="pill ' + x[2] + '">' + agyEsc(x[0]) + '：' + agyEsc(x[1]) + '</span>';
+      }).join('');
+    }
+    grid.innerHTML = ag.map(function(a){
+      var state = !a.installed ? ['未安装', 'off'] : (a.running ? ['运行中', 'on'] : ['未运行', '']);
+      var btn = a.installed
+        ? '<button class="btn primary" data-act="launcher-open" data-id="' + agyEsc(a.id) + '">启动</button>'
+        : '<button class="btn" disabled>未安装</button>';
+      return '<div class="lccard" data-tone="' + agyEsc(a.tone || 'blue') + '">' +
+        '<div class="lchead"><span class="lcbadge">' + agyEsc(a.badge || '--') + '</span>' +
+        '<div class="lctxt"><strong>' + agyEsc(a.name) + '</strong><small>' +
+        agyEsc(a.kind || '') + (a.version ? ' · v' + agyEsc(a.version) : '') +
+        '</small></div><span class="lcstate ' + state[1] + '">' + agyEsc(state[0]) + '</span></div>' +
+        '<p class="lcdetail">' + agyEsc(a.detail || '') + '</p>' +
+        '<div class="lcfoot">' + btn + '<code class="lccmd">' + agyEsc(a.command || '') + '</code></div>' +
+        '</div>';
+    }).join('');
+    return o;
+  }
+
+  function launcherLoad(quiet){
+    if(!document.getElementById('lcGrid')) return;
+    var hint = document.getElementById('lcHint');
+    if(!quiet && hint) hint.textContent = '正在读取本机 Agent 状态 ...';
+    fetch(LAUNCH_ENDPOINT)
+      .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(o){
+        launcherPaint(o);
+        if(!quiet && hint) hint.textContent = o.hint || '状态已更新';
+      })
+      .catch(function(e){
+        if(hint) hint.textContent = '无法连接本机 8090：' + e.message +
+          '（确认 com.jue.codex-eink 服务在运行）';
+      });
+  }
+
+  function launcherOpen(id){
+    var btn = document.querySelector('[data-act="launcher-open"][data-id="' + id + '"]');
+    var hint = document.getElementById('lcHint');
+    if(!btn || btn.disabled) return;
+    var label = btn.textContent;
+    btn.disabled = true; btn.textContent = '启动中 ...';
+    if(hint) hint.textContent = '正在向本机 8090 请求启动 ' + id + ' ...';
+    fetch(LAUNCH_ENDPOINT + '?open=' + encodeURIComponent(id))
+      .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(o){
+        launcherPaint(o);
+        var a = o.action || {};
+        if(hint) hint.textContent = (a.reason || '已处理') +
+          (a.launched ? ' · 稍后自动刷新运行状态' : '');
+        if(a.launched) setTimeout(function(){ launcherLoad(true); }, 2500);
+      })
+      .catch(function(e){
+        btn.disabled = false; btn.textContent = label;
+        if(hint) hint.textContent = '启动失败：' + e.message;
+      });
+  }
+
   /* ---- Antigravity 汉化：本机状态 + 检查更新 + 启动中文界面 ---- */
   var AGY_ENDPOINT = 'http://127.0.0.1:8090/antigravity';
   function agyEsc(s){
@@ -1925,6 +2041,7 @@ a:hover{text-decoration:underline}
         ['中文启动器', s.launch_running ? '运行中' : '未运行', s.launch_running ? 'on' : ''],
         ['控制中心 3388', s.center_online ? '在线' : '离线', s.center_online ? 'on' : ''],
         ['模式', s.mode || '—', ''],
+        ['版本 客户端 / 补丁', (s.client_version || '—') + ' / ' + (s.patch_version || '—'), ''],
         ['补丁来源', s.patch_source || '—', '']
       ];
       facts.innerHTML = f.map(function(x){
@@ -2063,6 +2180,8 @@ a:hover{text-decoration:underline}
       node = window.WB_ACCOUNTS.create();
     } else if(b.kind === 'signin'){
       node = renderSigninBlock(b);
+    } else if(b.kind === 'launcher'){
+      node = renderLauncherBlock(b);
     } else if(b.kind === 'antigravity'){
       node = renderAntigravityBlock(b);
     } else if(b.kind === 'footnote'){
@@ -2107,7 +2226,7 @@ a:hover{text-decoration:underline}
     document.getElementById('pageTitle').textContent = meta.title;
     document.getElementById('pageDesc').textContent = meta.desc;
     window.WB_ACCOUNTS.setVisible(name === 'accounts');
-    if(name === 'antigravity') agyLoad();
+    if(name === 'launcher'){ launcherLoad(true); agyLoad(); }
     try{ localStorage.setItem('wb-view', name); }catch(e){}
   }
 
@@ -2311,6 +2430,8 @@ a:hover{text-decoration:underline}
       if(act.dataset.act === 'signin-run'){ runSigninNow(); return; }
       if(act.dataset.act === 'agy-check'){ agyCheck(); return; }
       if(act.dataset.act === 'agy-launch'){ agyLaunch(); return; }
+      if(act.dataset.act === 'launcher-refresh'){ launcherLoad(); return; }
+      if(act.dataset.act === 'launcher-open'){ launcherOpen(act.dataset.id); return; }
       if(act.dataset.act === 'task-open' && wbSuppressClick){ wbSuppressClick = false; return; }
       wsAction(act.dataset.act, act.dataset); return;
     }
@@ -2460,8 +2581,12 @@ a:hover{text-decoration:underline}
      失败保持当前快照、不弹提示，不用手动点余额也会跟着变。 */
   setTimeout(function(){ refreshLive(true); }, 3000);
   setInterval(function(){ refreshLive(true); }, 120000);
-  /* Antigravity 汉化页：打开时读一次本机状态，切到该页时再读一次（不联网、不启动） */
-  setTimeout(agyLoad, 1200);
+  /* 快捷启动页（含 Antigravity 汉化）：打开时读一次本机状态，切到该页时再读一次（不联网、不启动） */
+  setTimeout(function(){ launcherLoad(true); agyLoad(); }, 1200);
+  setInterval(function(){
+    var v = document.getElementById('view-launcher');
+    if(v && !v.classList.contains('hidden') && !document.hidden) launcherLoad(true);
+  }, 60000);
   /* 看板与 8090 服务端同步：启动后拉一次（本地非空且服务端为空时自动迁移上去），
      之后每 20s 轮询，Agent 通过 MCP 改动的任务会出现在页面上。 */
   setTimeout(wbBoardPull, 1200);
